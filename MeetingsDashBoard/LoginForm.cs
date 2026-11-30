@@ -1,8 +1,11 @@
-﻿using System;
+﻿using MeetingsDashBoard;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 // ============================================================
@@ -226,7 +229,7 @@ public class LoginForm : Form
     [DllImport("user32.dll")] static extern int SendMessage(IntPtr h, int msg, int w, int l);
 
     // Элементы формы (обращайся к ним по этим именам)
-    RoundedInput inputLogin;
+    RoundedInput inputEmail;
     RoundedInput inputPass;
     RoundedButton btnLogin;
     CheckBox chkShow;
@@ -234,7 +237,7 @@ public class LoginForm : Form
     Label lblError;
 
     // Удобный доступ снаружи
-    public string Login { get { return inputLogin.Box.Text.Trim(); } }
+    public string Email { get { return inputEmail.Box.Text.Trim(); } }
     public string Password { get { return inputPass.Box.Text; } }
 
     public LoginForm()
@@ -343,9 +346,9 @@ public class LoginForm : Form
         Controls.Add(sub);
 
         // Логин
-        Controls.Add(MakeCaption("ЛОГИН", X, 196));
-        inputLogin = new RoundedInput(false) { Location = new Point(X, 218), Size = new Size(W, 46) };
-        Controls.Add(inputLogin);
+        Controls.Add(MakeCaption("ПОЧТА", X, 196));
+        inputEmail = new RoundedInput(false) { Location = new Point(X, 218), Size = new Size(W, 46) };
+        Controls.Add(inputEmail);
 
         // Пароль
         Controls.Add(MakeCaption("ПАРОЛЬ", X, 282));
@@ -450,16 +453,65 @@ public class LoginForm : Form
         lblError.Text = message;
     }
 
-    void BtnLogin_Click(object sender, EventArgs e)
+    async void BtnLogin_Click(object sender, EventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(Login) || string.IsNullOrWhiteSpace(Password))
+        if (string.IsNullOrWhiteSpace(Email) || string.IsNullOrWhiteSpace(Password))
         {
             ShowError("Введите логин и пароль");
             return;
         }
 
-        ShowError("fsdlkfs");
-        // TODO: здесь проверка логина и пароля (БД, файл, что угодно)
+        ShowError("");
+        await AuthorizeUser();
+        
+
+
         DialogResult = DialogResult.OK;
+    }
+    private async Task AuthorizeUser()
+    {
+        // Создаём объект для работы с API
+        ApiService api = new ApiService();
+
+        try
+        {
+            // Отправляем Email и пароль на сервер
+            LoginResponse result = await api.LoginAsync(
+                Email.Trim(),
+                Password
+            );
+
+            // Проверяем результат авторизации
+            if (result == null || !result.Success)
+            {
+                ThemedMessageBox.Show(
+                    result?.Message ?? "Не удалось выполнить вход",
+                    "Ошибка авторизации",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning
+                );
+
+                return;
+            }
+
+            // Авторизация успешна
+            ThemedMessageBox.Show(
+                $"Добро пожаловать, {result.User.firstName}!",
+                "Meeting Board",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information
+            );
+
+            // Здесь позже откроем главную форму
+        }
+        catch (Exception ex)
+        {
+            ThemedMessageBox.Show(
+                "Не удалось связаться с сервером.\n" + ex.Message,
+                "Ошибка подключения",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error
+            );
+        }
     }
 }
