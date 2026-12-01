@@ -378,7 +378,7 @@ public class LoginForm : Form
             LinkColor = Theme.AccentHi,
             ActiveLinkColor = Color.White,
             VisitedLinkColor = Theme.AccentHi,
-            LinkBehavior = LinkBehavior.HoverUnderline
+            LinkBehavior = LinkBehavior.HoverUnderline            
         };
         Controls.Add(linkForgot);
 
@@ -452,6 +452,7 @@ public class LoginForm : Form
     {
         lblError.Text = message;
     }
+    public LoginResponse Result { get; private set; }
 
     async void BtnLogin_Click(object sender, EventArgs e)
     {
@@ -492,6 +493,7 @@ public class LoginForm : Form
 
                 return;
             }
+            Result = result;
             int role = int.MaxValue;
             try
             {
@@ -521,7 +523,13 @@ public class LoginForm : Form
                 }
                 else if (role == 0)//админ
                 {
-
+                    AdminForm af = new AdminForm((result.User.middleName + " "+ result.User.firstName + " " + result.User.lastName).ToString(), "Администратор");
+                    Hide();
+                    af.ShowDialog();
+                    Show();
+                    inputPass.Box.Clear();
+                    inputEmail.Box.Clear();
+                    
                 }            
             }
             else

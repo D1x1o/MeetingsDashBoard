@@ -50,6 +50,9 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="ApiService.cs" />
+    <Compile Include="AdminForm.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="ThemedMessageBox.cs" />
     <Compile Include="main.cs">
       <SubType>Form</SubType>
