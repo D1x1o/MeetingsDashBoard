@@ -126,7 +126,7 @@ class MsgForm : Form
         // Заголовок
         var lblCaption = new Label
         {
-            Text = string.IsNullOrEmpty(caption) ? "Планёр" : caption,
+            Text = string.IsNullOrEmpty(caption) ? "ПЛАНЕР" : caption,
             ForeColor = Theme.TextMain,
             BackColor = Color.Transparent,
             Font = new Font("Segoe UI Semibold", 13f),

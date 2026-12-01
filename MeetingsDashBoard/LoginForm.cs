@@ -466,7 +466,6 @@ public class LoginForm : Form
         
 
 
-        DialogResult = DialogResult.OK;
     }
     private async Task AuthorizeUser()
     {
@@ -493,16 +492,42 @@ public class LoginForm : Form
 
                 return;
             }
+            int role = int.MaxValue;
+            try
+            {
+                role = Convert.ToInt32(result.User.role);
+            }
+            catch (Exception) { ThemedMessageBox.Show("Ошибка получения роли пользователя!", "Ошибка входа!", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            if (role == 1 || role == 2 || role == 3 || role == 0) //роль существует
+            {
+                // Авторизация успешна
+                ThemedMessageBox.Show(
+                    $"Добро пожаловать, {result.User.firstName}!",
+                    "Meeting Board",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information
+                );
+                if (role == 1) //зам директора
+                {
+                    ThemedMessageBox.Show($"зам директора: {role}");
+                }
+                else if (role == 2) //секретарь
+                {
+                    ThemedMessageBox.Show($"секретарь: {role}");
+                }
+                else if (role == 3) //директор
+                {
+                    ThemedMessageBox.Show($"директор: {role}");
+                }
+                else if (role == 0)//админ
+                {
 
-            // Авторизация успешна
-            ThemedMessageBox.Show(
-                $"Добро пожаловать, {result.User.firstName}!",
-                "Meeting Board",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information
-            );
-
-            // Здесь позже откроем главную форму
+                }            
+            }
+            else
+            {
+                ThemedMessageBox.Show("Неизвестная роль пользователя! Обратитесь к Администратору!", "Ошибка входа!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
         catch (Exception ex)
         {

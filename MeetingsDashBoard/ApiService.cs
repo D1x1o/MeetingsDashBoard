@@ -14,7 +14,7 @@ namespace MeetingsDashBoard
     public class ApiService
     {
         private static readonly HttpClient client = new HttpClient();
-        private const string API_URL = "http://192.168.0.107:8000";
+        private const string API_URL = "http://192.168.0.110:8000";
         public async Task<User> GetUser(string userId)
         {
             string url = $"{API_URL}/users/{userId}";
@@ -37,6 +37,8 @@ namespace MeetingsDashBoard
                 using (HttpResponseMessage response = await client.PostAsync(API_URL + "/login", content))
                 {
                     string result = await response.Content.ReadAsStringAsync();
+
+
                     if (!response.IsSuccessStatusCode)
                     {
                         string errorMessage = "Ошибка авторизации";
@@ -97,6 +99,8 @@ namespace MeetingsDashBoard
 
         [JsonProperty("lastName")]
         public string lastName { get; set; }
+        [JsonProperty("role")]
+        public string role { get; set; }
     }
     public class ApiError
     {
