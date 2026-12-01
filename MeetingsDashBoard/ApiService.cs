@@ -15,7 +15,8 @@ namespace MeetingsDashBoard
     public class ApiService
     {
         private static readonly HttpClient client = new HttpClient();
-        private const string API_URL = "http://192.168.0.110:8000";
+        //private const string API_URL = "http://192.168.0.:8000";  // старый айпи, актуальный в файл в AppData
+        private string API_URL = GetIpAddress.GetIpAddressFromAppData();
         public async Task<User> GetUser(string userId)
         {
             string url = $"{API_URL}/users/{userId}";
@@ -70,6 +71,28 @@ namespace MeetingsDashBoard
                     }
                     return JsonConvert.DeserializeObject<LoginResponse>(result);
                 }
+            }
+
+
+        }
+        public async Task SaveTokenAsync(string token)
+        {
+            string json = JsonConvert.SerializeObject(new { token = token });
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await client.PostAsync(API_URL + "/admin/tokens/save", content))
+            {
+                if (response.IsSuccessStatusCode) return;
+
+                string result = await response.Content.ReadAsStringAsync();
+                string message = "Не удалось сохранить токен";
+                try
+                {
+                    var detail = JObject.Parse(result)["detail"];
+                    if (detail != null && detail.Type == JTokenType.String)
+                        message = detail.ToString();
+                }
+                catch { }
+                throw new Exception(message);
             }
         }
     }

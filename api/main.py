@@ -5,15 +5,21 @@ from database import get_connection
 import mysql.connector
 import secrets
 import string
+import re
 from typing import Optional
 
 app = FastAPI(title="Meetings DashBoard API", version="0.1")
 
 password_hasher = PasswordHash.recommended()
 
+TOKEN_RE = re.compile(r"[A-Za-z0-9]{15}")
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+class TokenRequest(BaseModel):
+    token: str
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -104,7 +110,7 @@ def login(data: LoginRequest):
                 "lastName": user["lastName"],
                 "middleName": user["middleName"],
                 "role": user["role"]
-            }
+            },
         }
     except HTTPException:
         raise
@@ -115,6 +121,8 @@ def login(data: LoginRequest):
             cursor.close()
         if connection:
             connection.close()
+
+
 
 @app.post("/register", status_code=201)
 def register(data: RegisterRequest):
@@ -157,3 +165,29 @@ def register(data: RegisterRequest):
             cursor.close()
         if connection:
             connection.close()
+
+
+
+@app.post("/admin/tokens/save")
+def admin_save_token(body: TokenRequest):
+    if not TOKEN_RE.fullmatch(body.token):
+        raise HTTPException(status_code=400, detail="Токен должен состоять из 15 латинских букв и цифр")
+ 
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            "INSERT INTO change_password_tokens (token, activity) VALUES (%s, 1)",
+            (body.token,),
+        )
+        connection.commit()
+        return {"success": True}
+    except mysql.connector.IntegrityError:
+        connection.rollback()
+        raise HTTPException(status_code=409, detail="Такой токен уже существует")
+    except mysql.connector.Error:
+        connection.rollback()
+        raise HTTPException(status_code=500, detail="Database error")
+    finally:
+        cursor.close()
+        connection.close()

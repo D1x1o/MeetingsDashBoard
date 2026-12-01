@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Linq;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -11,11 +12,11 @@ namespace MeetingsDashBoard
 {
     class ClearableInput : RoundedInput
     {
-        readonly Label clear;
+        readonly System.Windows.Forms.Label clear;
 
         public ClearableInput() : base(false)
         {
-            clear = new Label
+            clear = new System.Windows.Forms.Label
             {
                 Text = "✕",
                 ForeColor = Theme.TextMuted,
@@ -56,7 +57,14 @@ namespace MeetingsDashBoard
         }
     }
 
-    
+    // Демо-строка таблицы (потом заменим данными из БД)
+    class DemoUser
+    {
+        public string Fio;
+        public string Email;
+        public string Role;
+        public bool Active;
+    }
 
     public class AdminForm : Form
     {
@@ -65,7 +73,7 @@ namespace MeetingsDashBoard
 
         readonly string fullName;
         readonly string roleName;
-        readonly Random rnd = new Random();
+        readonly ApiService api = new ApiService();
 
         BufferedGrid grid;
         DataGridViewCheckBoxColumn colActive;
@@ -78,7 +86,7 @@ namespace MeetingsDashBoard
             this.fullName = fullName;
             this.roleName = roleName;
 
-            Text = "Планёр — администрирование";
+            Text = "Планер — администрирование";
             ClientSize = new Size(1040, 680);
             MinimumSize = new Size(900, 560);
             StartPosition = FormStartPosition.CenterScreen;
@@ -141,7 +149,7 @@ namespace MeetingsDashBoard
             };
             header.Controls.Add(avatar);
 
-            header.Controls.Add(new Label
+            header.Controls.Add(new System.Windows.Forms.Label
             {
                 Text = fullName,
                 ForeColor = Theme.TextMain,
@@ -150,7 +158,7 @@ namespace MeetingsDashBoard
                 Location = new Point(86, 11)
             });
 
-            header.Controls.Add(new Label
+            header.Controls.Add(new System.Windows.Forms.Label
             {
                 Text = roleName,
                 ForeColor = ColorTranslator.FromHtml("#D8CCFF"),
@@ -185,7 +193,7 @@ namespace MeetingsDashBoard
             btnGen.Click += BtnGen_Click;
             Controls.Add(btnGen);
 
-            Controls.Add(new Label
+            Controls.Add(new System.Windows.Forms.Label
             {
                 Text = "Токен одноразовый. Передайте его сотруднику лично: он понадобится в окне «Забыли пароль?».",
                 ForeColor = Theme.TextMuted,
@@ -195,12 +203,37 @@ namespace MeetingsDashBoard
             });
         }
 
-        void BtnGen_Click(object sender, EventArgs e)
+        static string GenerateToken()
         {
-            // TODO: позже токен будет создаваться на сервере и записываться в БД
             const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-            tokenInput.Box.Text = new string(Enumerable.Range(0, 15)
-                .Select(_ => alphabet[rnd.Next(alphabet.Length)]).ToArray());
+            var bytes = new byte[15];
+            using (var rng = new System.Security.Cryptography.RNGCryptoServiceProvider())
+                rng.GetBytes(bytes);
+            return new string(bytes.Select(b => alphabet[b % alphabet.Length]).ToArray());
+        }
+
+        async void BtnGen_Click(object sender, EventArgs e)
+        {
+            btnGen.Enabled = false;
+            btnGen.Text = "Создаём...";
+            try
+            {
+                string token = GenerateToken();
+                await api.SaveTokenAsync(token);   
+                tokenInput.Box.Text = token;       // в поле показываем, только если успешно токен попал в бд
+            }
+            catch (Exception ex)
+            {
+                string text = ex is System.Net.Http.HttpRequestException
+                    ? "Не удалось связаться с сервером"
+                    : ex.Message;
+                ThemedMessageBox.Show(text, "Не удалось создать токен", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                btnGen.Text = "Сгенерировать токен";
+                btnGen.Enabled = true;
+            }
         }
 
         // ---------- Таблица пользователей ----------
@@ -381,9 +414,9 @@ namespace MeetingsDashBoard
             }
         }
 
-        static Label Caption(string text, int x, int y)
+        static System.Windows.Forms.Label Caption(string text, int x, int y)
         {
-            return new Label
+            return new System.Windows.Forms.Label
             {
                 Text = text,
                 ForeColor = Theme.TextMuted,
