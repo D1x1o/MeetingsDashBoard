@@ -6,6 +6,7 @@ using System.Drawing.Text;
 using System.Linq;
 using System.Reflection.Emit;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace MeetingsDashBoard
@@ -57,14 +58,7 @@ namespace MeetingsDashBoard
         }
     }
 
-    // Демо-строка таблицы (потом заменим данными из БД)
-    class DemoUser
-    {
-        public string Fio;
-        public string Email;
-        public string Role;
-        public bool Active;
-    }
+    
 
     public class AdminForm : Form
     {
@@ -96,7 +90,7 @@ namespace MeetingsDashBoard
             BuildHeader();
             BuildTokenSection();
             BuildUsersSection();
-            LoadDemoUsers();
+            Shown += async (s, e) => await LoadUsersAsync();
         }
 
         // Тёмный заголовок окна (Windows 10 20H1+ и Windows 11)
@@ -252,9 +246,9 @@ namespace MeetingsDashBoard
                 ActiveLinkColor = Color.White,
                 VisitedLinkColor = Theme.AccentHi,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Anchor = AnchorStyles.Top | AnchorStyles.Right                  
             };
-            refresh.LinkClicked += (s, e) => LoadDemoUsers();
+            refresh.LinkClicked += async (s, e) => await LoadUsersAsync();
             Controls.Add(refresh);
 
             grid = new BufferedGrid
@@ -371,8 +365,8 @@ namespace MeetingsDashBoard
         void Grid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
         {
             if (e.RowIndex < 0) return;
-            var user = grid.Rows[e.RowIndex].Tag as DemoUser;
-            if (user != null && !user.Active)
+            var user = grid.Rows[e.RowIndex].Tag as AdminUser;
+            if (user != null && !user.IsActive)
                 e.CellStyle.ForeColor = Theme.TextMuted;
         }
 
@@ -382,37 +376,16 @@ namespace MeetingsDashBoard
             if (e.Button != MouseButtons.Left || e.RowIndex < 0 || e.ColumnIndex != colActive.Index) return;
 
             var row = grid.Rows[e.RowIndex];
-            var user = row.Tag as DemoUser;
+            var user = row.Tag as AdminUser;
             if (user == null) return;
 
             // TODO: позже здесь запрос на сервер, который меняет isActive в БД
-            user.Active = !user.Active;
-            row.Cells[colActive.Index].Value = user.Active;
+            user.IsActive = !user.IsActive;
+            row.Cells[colActive.Index].Value = user.IsActive;
             grid.InvalidateRow(row.Index);
         }
 
-        // Демонстрационные данные
-        void LoadDemoUsers()
-        {
-            var users = new List<DemoUser>
-            {
-                new DemoUser { Fio = "Иванов Иван Иванович (вы)",  Email = "ivanov@company.ru",   Role = "Администратор", Active = true  },
-                new DemoUser { Fio = "Петрова Анна Сергеевна",     Email = "petrova@company.ru",  Role = "Директор",      Active = true  },
-                new DemoUser { Fio = "Сидоров Пётр Алексеевич",    Email = "sidorov@company.ru",  Role = "Сотрудник",     Active = true  },
-                new DemoUser { Fio = "Кузнецова Мария Олеговна",   Email = "kuznecova@company.ru",Role = "Сотрудник",     Active = false },
-                new DemoUser { Fio = "Смирнов Дмитрий Павлович",   Email = "smirnov@company.ru",  Role = "Сотрудник",     Active = true  },
-                new DemoUser { Fio = "Орлова Елена Викторовна",    Email = "orlova@company.ru",   Role = "Сотрудник",     Active = true  },
-                new DemoUser { Fio = "Васильев Николай Андреевич", Email = "vasilev@company.ru",  Role = "Сотрудник",     Active = false },
-                new DemoUser { Fio = "Морозова Ольга Игоревна",    Email = "morozova@company.ru", Role = "Сотрудник",     Active = true  }
-            };
-
-            grid.Rows.Clear();
-            foreach (var u in users)
-            {
-                int i = grid.Rows.Add(u.Fio, u.Email, u.Role, u.Active);
-                grid.Rows[i].Tag = u;
-            }
-        }
+        
 
         static System.Windows.Forms.Label Caption(string text, int x, int y)
         {
@@ -424,6 +397,44 @@ namespace MeetingsDashBoard
                 AutoSize = true,
                 Location = new Point(x, y)
             };
+        }
+
+        static string RoleName(int role)
+        {
+            switch (role)
+            {
+                case 1: return "Заместитель директора";
+                case 2: return "Секретарь";
+                case 0: return "Администратор";
+                case 3: return "Секретарь";
+                default: return "Роль " + role;
+            }
+        }
+
+        async Task LoadUsersAsync()
+        {
+            try
+            {
+                List<AdminUser> users = await api.GetAdminUsersAsync();
+
+                grid.Rows.Clear();
+                foreach (var u in users)
+                {
+                    string fio = string.Join(" ", new[] { u.LastName, u.FirstName, u.MiddleName }
+                        .Where(s => !string.IsNullOrWhiteSpace(s)));
+
+                    int i = grid.Rows.Add(fio, u.Email, RoleName(u.Role), u.IsActive);
+                    grid.Rows[i].Tag = u;
+                }
+            }
+            catch (Exception ex)
+            {
+                string text = ex is System.Net.Http.HttpRequestException
+                    ? "Не удалось связаться с сервером"
+                    : ex.Message;
+                ThemedMessageBox.Show(text, "Не удалось загрузить пользователей",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }

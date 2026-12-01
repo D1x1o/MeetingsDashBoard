@@ -1,4 +1,5 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
 from database import get_connection
@@ -6,14 +7,29 @@ import mysql.connector
 import secrets
 import string
 import re
+import os
+from datetime import datetime, timedelta, timezone
+import jwt, secrets 
+from dotenv import load_dotenv
 from typing import Optional
 
 app = FastAPI(title="Meetings DashBoard API", version="0.1")
+
+load_dotenv()
 
 password_hasher = PasswordHash.recommended()
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9]{15}")
 
+
+ADMIN_ROLE = 0                  
+ALLOWED_ROLES = {1, 2, 3}       
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+TOKEN_RE = re.compile(r"[A-Za-z0-9]{15}")
+
+bearer = HTTPBearer()
+SECRET_KEY = os.environ["JWT_SECRET"]
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
@@ -168,11 +184,170 @@ def register(data: RegisterRequest):
 
 
 
+#@app.post("/admin/tokens/save")
+#def admin_save_token(body: TokenRequest):
+#    if not TOKEN_RE.fullmatch(body.token):
+#        raise HTTPException(status_code=400, detail="Токен должен состоять из 15 латинских букв и цифр")
+# 
+#    connection = get_connection()
+#    cursor = connection.cursor()
+#    try:
+#        cursor.execute(
+#            "INSERT INTO change_password_tokens (token, activity) VALUES (%s, 1)",
+#            (body.token,),
+#        )
+#        connection.commit()
+#        return {"success": True}
+#    except mysql.connector.IntegrityError:
+#        connection.rollback()
+#        raise HTTPException(status_code=409, detail="Такой токен уже существует")
+#    except mysql.connector.Error:
+#        connection.rollback()
+#        raise HTTPException(status_code=500, detail="Database error")
+#    finally:
+#        cursor.close()
+#        connection.close()
+
+
+#@app.get("/admin/users")
+#def admin_list_users():
+#    connection = get_connection()
+#    cursor = connection.cursor(dictionary=True)
+#    try:
+#        cursor.execute(
+#            "SELECT id, email, firstName, middleName, lastName, role, isActive "
+#            "FROM users ORDER BY lastName, firstName"
+#        )
+#        users = cursor.fetchall()
+#        for u in users:
+#            u["isActive"] = bool(u["isActive"])
+#        return users
+#    except mysql.connector.Error:
+#        raise HTTPException(status_code=500, detail="Database error")
+#    finally:
+#        cursor.close()
+#        connection.close()
+ 
+
+
+
+
+def create_token(user_id: str) -> str:
+    payload = {"sub": user_id, "exp": datetime.now(timezone.utc) + timedelta(hours=12)}
+    return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
+
+
+def require_admin(creds: HTTPAuthorizationCredentials = Depends(bearer)):
+    """Пускает только активного администратора. Роль берётся из БД, а не из токена."""
+    try:
+        data = jwt.decode(creds.credentials, SECRET_KEY, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Требуется повторный вход")
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id, role, isActive FROM users WHERE id = %s", (data["sub"],))
+        user = cursor.fetchone()
+    finally:
+        cursor.close()
+        connection.close()
+
+    if user is None or not user["isActive"]:
+        raise HTTPException(status_code=401, detail="Требуется повторный вход")
+    if user["role"] != ADMIN_ROLE:
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
+    return user
+
+#@app.get("/admin/users")
+#def admin_list_users(admin=Depends(require_admin)):
+#    connection = get_connection()
+#    cursor = connection.cursor(dictionary=True)
+#    try:
+#        cursor.execute(
+#            "SELECT id, email, firstName, middleName, lastName, role, isActive "
+#            "FROM users ORDER BY lastName, firstName"
+#        )
+#        users = cursor.fetchall()
+#        for u in users:
+#            u["isActive"] = bool(u["isActive"])
+#        return users
+#    except mysql.connector.Error:
+#        raise HTTPException(status_code=500, detail="Database error")
+#    finally:
+#        cursor.close()
+#        connection.close()
+
+
+class UserUpdate(BaseModel):
+    firstName: str
+    middleName: Optional[str] = None
+    lastName: str
+    email: str
+    role: int
+    isActive: bool
+
+
+@app.put("/admin/users/{user_id}")
+def admin_update_user(user_id: str, body: UserUpdate, admin=Depends(require_admin)):
+    first = body.firstName.strip()
+    last = body.lastName.strip()
+    middle = (body.middleName or "").strip() or None
+    email = body.email.strip()
+
+    if not first or not last:
+        raise HTTPException(status_code=400, detail="Имя и фамилия обязательны")
+    if max(len(first), len(last), len(middle or "")) > 100:
+        raise HTTPException(status_code=400, detail="Имя, фамилия и отчество: максимум 100 символов")
+    if len(email) > 255 or not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Некорректный email")
+    if body.role not in ALLOWED_ROLES:
+        raise HTTPException(status_code=400, detail="Недопустимая роль")
+    if user_id == admin["id"] and (body.role != ADMIN_ROLE or not body.isActive):
+        raise HTTPException(
+            status_code=400,
+            detail="Нельзя снять с себя роль администратора или отключить свою учётную запись",
+        )
+
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute("SELECT 1 FROM users WHERE id = %s", (user_id,))
+        if cursor.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+
+        cursor.execute("SELECT 1 FROM users WHERE email = %s AND id <> %s", (email, user_id))
+        if cursor.fetchone() is not None:
+            raise HTTPException(status_code=409, detail="Этот email уже используется")
+
+        cursor.execute(
+            """
+            UPDATE users
+            SET firstName = %s, middleName = %s, lastName = %s, email = %s,
+                role = %s, isActive = %s, updatedAt = NOW()
+            WHERE id = %s
+            """,
+            (first, middle, last, email, body.role, 1 if body.isActive else 0, user_id),
+        )
+        connection.commit()
+        return {"success": True}
+    except mysql.connector.Error:
+        connection.rollback()
+        raise HTTPException(status_code=500, detail="Database error")
+    finally:
+        cursor.close()
+        connection.close()
+
+
+class TokenRequest(BaseModel):
+    token: str
+
+
 @app.post("/admin/tokens/save")
-def admin_save_token(body: TokenRequest):
+def admin_save_token(body: TokenRequest, admin=Depends(require_admin)):
     if not TOKEN_RE.fullmatch(body.token):
         raise HTTPException(status_code=400, detail="Токен должен состоять из 15 латинских букв и цифр")
- 
+
     connection = get_connection()
     cursor = connection.cursor()
     try:
@@ -185,6 +360,44 @@ def admin_save_token(body: TokenRequest):
     except mysql.connector.IntegrityError:
         connection.rollback()
         raise HTTPException(status_code=409, detail="Такой токен уже существует")
+    except mysql.connector.Error:
+        connection.rollback()
+        raise HTTPException(status_code=500, detail="Database error")
+    finally:
+        cursor.close()
+        connection.close()
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    code: str          
+    newPassword: str = Field(min_length=8, max_length=128)
+
+
+@app.post("/reset_password")
+def reset_password(body: ResetPasswordRequest):
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT id FROM users WHERE email = %s AND isActive = 1", (body.email.strip(),)
+        )
+        user = cursor.fetchone()
+        if user is None:
+            raise HTTPException(status_code=400, detail="Неверный email или токен")
+        cursor.execute(
+            "UPDATE change_password_tokens SET activity = 0 WHERE token = %s AND activity = 1",
+            (body.code.strip(),),
+        )
+        if cursor.rowcount == 0:
+            connection.rollback()
+            raise HTTPException(status_code=400, detail="Неверный email или токен")
+
+        cursor.execute(
+            "UPDATE users SET passwordHash = %s, updatedAt = NOW() WHERE id = %s",
+            (password_hasher.hash(body.newPassword), user["id"]),
+        )
+        connection.commit()
+        return {"success": True}
     except mysql.connector.Error:
         connection.rollback()
         raise HTTPException(status_code=500, detail="Database error")

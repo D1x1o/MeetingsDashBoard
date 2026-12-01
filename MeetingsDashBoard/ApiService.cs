@@ -25,7 +25,75 @@ namespace MeetingsDashBoard
             string json = await response.Content.ReadAsStringAsync();
             return JsonConvert.DeserializeObject<User>(json);
         }
+        public void SetToken(string token)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+        private static string ExtractError(string result)
+        {
+            try
+            {
+                var detail = JObject.Parse(result)["detail"];
+                if (detail != null && detail.Type == JTokenType.String)
+                    return detail.ToString();
+                if (detail != null && detail.Type == JTokenType.Array)
+                    return "Проверьте введённые данные";
+            }
+            catch { }
+            return "Ошибка сервера";
+        }
+        public async Task<List<AdminUser>> GetAdminUsersAsync()
+        {
+            using (HttpResponseMessage response = await client.GetAsync(API_URL + "/admin/users"))
+            {
+                string result = await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception("Не удалось загрузить пользователей (код " + (int)response.StatusCode + ")");
+                return JsonConvert.DeserializeObject<List<AdminUser>>(result);
+            }
+        }
+        public async Task SaveTokenAsync(string token)
+        {
+            string json = JsonConvert.SerializeObject(new { token = token });
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await client.PostAsync(API_URL + "/admin/tokens/save", content))
+            {
+                if (response.IsSuccessStatusCode) return;
 
+                string result = await response.Content.ReadAsStringAsync();
+                string message = "Не удалось сохранить токен";
+                try
+                {
+                    var detail = JObject.Parse(result)["detail"];
+                    if (detail != null && detail.Type == JTokenType.String)
+                        message = detail.ToString();
+                }
+                catch { }
+                throw new Exception(message);
+            }
+        }
+        
+        public async Task UpdateUserAsync(AdminUser u)
+        {
+            string json = JsonConvert.SerializeObject(new
+            {
+                firstName = u.FirstName,
+                middleName = u.MiddleName,
+                lastName = u.LastName,
+                email = u.Email,
+                role = u.Role,
+                isActive = u.IsActive
+            });
+
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await client.PutAsync($"{API_URL}/admin/users/{u.Id}", content))
+            {
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync()));
+            }
+        }
+
+        
         public async Task<LoginResponse> LoginAsync(string email, string password)
         {
             var loginData = new
@@ -75,26 +143,7 @@ namespace MeetingsDashBoard
 
 
         }
-        public async Task SaveTokenAsync(string token)
-        {
-            string json = JsonConvert.SerializeObject(new { token = token });
-            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
-            using (HttpResponseMessage response = await client.PostAsync(API_URL + "/admin/tokens/save", content))
-            {
-                if (response.IsSuccessStatusCode) return;
-
-                string result = await response.Content.ReadAsStringAsync();
-                string message = "Не удалось сохранить токен";
-                try
-                {
-                    var detail = JObject.Parse(result)["detail"];
-                    if (detail != null && detail.Type == JTokenType.String)
-                        message = detail.ToString();
-                }
-                catch { }
-                throw new Exception(message);
-            }
-        }
+        
     }
     public class LoginResponse 
     {
@@ -106,6 +155,8 @@ namespace MeetingsDashBoard
         
         [JsonProperty("user")]
         public UserInfo User { get; set; }
+        [JsonProperty("token")]
+        public string Token { get; set; }
     }
     public class UserInfo
     {
@@ -131,4 +182,15 @@ namespace MeetingsDashBoard
         [JsonProperty("detail")]
         public string Detail { get; set; }
     }
+    public class AdminUser
+    {
+        [JsonProperty("id")] public string Id { get; set; }
+        [JsonProperty("email")] public string Email { get; set; }
+        [JsonProperty("firstName")] public string FirstName { get; set; }
+        [JsonProperty("middleName")] public string MiddleName { get; set; }
+        [JsonProperty("lastName")] public string LastName { get; set; }
+        [JsonProperty("role")] public int Role { get; set; }
+        [JsonProperty("isActive")] public bool IsActive { get; set; }
+    }
+
 }
