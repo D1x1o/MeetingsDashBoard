@@ -458,6 +458,9 @@ public class LoginForm : Form
 
     void StartLockout(int seconds)
     {
+        inputEmail.Box.Text = string.Empty;
+        inputPass.Box.Text = string.Empty;
+
         lockLeft = seconds;
         btnLogin.Enabled = false;
         ShowLockout();
@@ -549,7 +552,7 @@ public class LoginForm : Form
                 // Авторизация успешна
                 ThemedMessageBox.Show(
                     $"Добро пожаловать, {result.User.firstName}!",
-                    "Meeting Board",
+                    "Планер",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
                 );

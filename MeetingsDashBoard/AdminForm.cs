@@ -152,7 +152,7 @@ namespace MeetingsDashBoard
                 Anchor = anchorTop
             });
 
-            string fullName = string.Join(" ", new[] { me.lastName, me.firstName, me.middleName }
+            string fullName = string.Join(" ", new[] { me.firstName, me.lastName, me.middleName }
                 .Where(s => !string.IsNullOrWhiteSpace(s)));
             string initials = Initial(me.firstName) + Initial(me.lastName);
             int roleNum;
