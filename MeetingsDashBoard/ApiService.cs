@@ -19,7 +19,7 @@ namespace MeetingsDashBoard
         private string API_URL = GetIpAddress.GetIpAddressFromAppData();
         public async Task<User> GetUser(string userId)
         {
-            string url = $"{API_URL}/users/{userId}";
+            string url = $"{API_URL}/user/{userId}";
             HttpResponseMessage response = await client.GetAsync(url);
             response.EnsureSuccessStatusCode();
             string json = await response.Content.ReadAsStringAsync();
@@ -35,7 +35,7 @@ namespace MeetingsDashBoard
             {
                 var detail = JObject.Parse(result)["detail"];
                 if (detail != null && detail.Type == JTokenType.String)
-                    return detail.ToString();
+                    return detail.ToString() == "Not authenticated" ? "Требуется повторный вход" : detail.ToString();
                 if (detail != null && detail.Type == JTokenType.Array)
                     return "Проверьте введённые данные";
             }
@@ -48,7 +48,7 @@ namespace MeetingsDashBoard
             {
                 string result = await response.Content.ReadAsStringAsync();
                 if (!response.IsSuccessStatusCode)
-                    throw new Exception("Не удалось загрузить пользователей (код " + (int)response.StatusCode + ")");
+                    throw new Exception(ExtractError(result));
                 return JsonConvert.DeserializeObject<List<AdminUser>>(result);
             }
         }
@@ -72,7 +72,7 @@ namespace MeetingsDashBoard
                 throw new Exception(message);
             }
         }
-        
+
         public async Task UpdateUserAsync(AdminUser u)
         {
             string json = JsonConvert.SerializeObject(new
@@ -93,7 +93,7 @@ namespace MeetingsDashBoard
             }
         }
 
-        
+
         public async Task<LoginResponse> LoginAsync(string email, string password)
         {
             var loginData = new
@@ -131,10 +131,17 @@ namespace MeetingsDashBoard
                         {
                             //оставляем дефолт
                         }
+                        // сервер просит подождать (блокировка после неверных попыток)
+                        int retryAfter = 0;
+                        var ra = response.Headers.RetryAfter;
+                        if (ra != null && ra.Delta.HasValue)
+                            retryAfter = (int)Math.Ceiling(ra.Delta.Value.TotalSeconds);
+
                         return new LoginResponse
                         {
                             Success = false,
-                            Message = errorMessage
+                            Message = errorMessage,
+                            RetryAfter = retryAfter
                         };
                     }
                     return JsonConvert.DeserializeObject<LoginResponse>(result);
@@ -143,25 +150,29 @@ namespace MeetingsDashBoard
 
 
         }
-        
+
     }
-    public class LoginResponse 
+    public class LoginResponse
     {
         [JsonProperty("success")]
         public bool Success { get; set; }
-        
+
         [JsonProperty("message")]
         public string Message { get; set; }
-        
+
         [JsonProperty("user")]
         public UserInfo User { get; set; }
         [JsonProperty("token")]
         public string Token { get; set; }
+
+        // сколько секунд вход заблокирован (приходит в заголовке Retry-After, не из JSON)
+        [JsonIgnore]
+        public int RetryAfter { get; set; }
     }
     public class UserInfo
     {
         [JsonProperty("id")]
-        public string id    { get; set; }
+        public string id { get; set; }
 
         [JsonProperty("email")]
         public string email { get; set; }

@@ -4,20 +4,22 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Linq;
-using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace MeetingsDashBoard
 {
+    // ============================================================
+    //  Поле ввода (RoundedInput) с крестиком на правом краю
+    // ============================================================
     class ClearableInput : RoundedInput
     {
-        readonly System.Windows.Forms.Label clear;
+        readonly Label clear;
 
         public ClearableInput() : base(false)
         {
-            clear = new System.Windows.Forms.Label
+            clear = new Label
             {
                 Text = "✕",
                 ForeColor = Theme.TextMuted,
@@ -58,27 +60,53 @@ namespace MeetingsDashBoard
         }
     }
 
-    
+    // Элемент выпадающего списка ролей
+    class RoleItem
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+    }
 
+    // ============================================================
+    //  Форма администратора
+    // ============================================================
     public class AdminForm : Form
     {
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-        readonly string fullName;
-        readonly string roleName;
+        // Роли. Номера должны совпадать с ALLOWED_ROLES и ADMIN_ROLE в main.py
+        static readonly List<RoleItem> Roles = new List<RoleItem>
+        {
+            new RoleItem { Id = 0, Name = "Администратор" },
+            new RoleItem { Id = 1, Name = "Заместитель директора" },
+            new RoleItem { Id = 2, Name = "Секретарь" },
+            new RoleItem { Id = 3, Name = "Директор" }
+        };
+
+        static string RoleName(int role)
+        {
+            var r = Roles.FirstOrDefault(x => x.Id == role);
+            return r != null ? r.Name : "Роль " + role;
+        }
+
         readonly ApiService api = new ApiService();
+        readonly UserInfo me;                                              // кто вошёл
+        readonly HashSet<DataGridViewRow> saving = new HashSet<DataGridViewRow>();
+        bool suppress;                                                     // true, когда ячейки меняет код, а не пользователь
 
         BufferedGrid grid;
+        DataGridViewTextBoxColumn colLast, colFirst, colMiddle, colEmail;
+        DataGridViewComboBoxColumn colRole;
         DataGridViewCheckBoxColumn colActive;
         ClearableInput tokenInput;
         RoundedButton btnGen;
-            
 
-        public AdminForm(string fullName, string roleName)
+        // session: результат входа (LoginResponse) из формы входа
+        public AdminForm(LoginResponse session)
         {
-            this.fullName = fullName;
-            this.roleName = roleName;
+            me = session.User;
+            api.SetToken(session.Token);   // дальше токен входа прикладывается ко всем запросам
 
             Text = "Планер — администрирование";
             ClientSize = new Size(1040, 680);
@@ -90,6 +118,7 @@ namespace MeetingsDashBoard
             BuildHeader();
             BuildTokenSection();
             BuildUsersSection();
+
             Shown += async (s, e) => await LoadUsersAsync();
         }
 
@@ -123,9 +152,11 @@ namespace MeetingsDashBoard
                 Anchor = anchorTop
             });
 
-            // инициалы: первые буквы первых двух слов ФИО
-            string[] parts = fullName.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            string initials = string.Concat(parts.Take(2).Select(p => p.Substring(0, 1).ToUpper()));
+            string fullName = string.Join(" ", new[] { me.lastName, me.firstName, me.middleName }
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
+            string initials = Initial(me.firstName) + Initial(me.lastName);
+            int roleNum;
+            int.TryParse(me.role, out roleNum);
 
             // Аватар с инициалами
             var avatar = new Panel { Location = new Point(28, 16), Size = new Size(44, 44), BackColor = Theme.Card };
@@ -143,7 +174,7 @@ namespace MeetingsDashBoard
             };
             header.Controls.Add(avatar);
 
-            header.Controls.Add(new System.Windows.Forms.Label
+            header.Controls.Add(new Label
             {
                 Text = fullName,
                 ForeColor = Theme.TextMain,
@@ -152,9 +183,9 @@ namespace MeetingsDashBoard
                 Location = new Point(86, 11)
             });
 
-            header.Controls.Add(new System.Windows.Forms.Label
+            header.Controls.Add(new Label
             {
-                Text = roleName,
+                Text = RoleName(roleNum),
                 ForeColor = ColorTranslator.FromHtml("#D8CCFF"),
                 BackColor = ColorTranslator.FromHtml("#34236B"),
                 Font = new Font("Segoe UI", 9f),
@@ -187,7 +218,7 @@ namespace MeetingsDashBoard
             btnGen.Click += BtnGen_Click;
             Controls.Add(btnGen);
 
-            Controls.Add(new System.Windows.Forms.Label
+            Controls.Add(new Label
             {
                 Text = "Токен одноразовый. Передайте его сотруднику лично: он понадобится в окне «Забыли пароль?».",
                 ForeColor = Theme.TextMuted,
@@ -213,15 +244,12 @@ namespace MeetingsDashBoard
             try
             {
                 string token = GenerateToken();
-                await api.SaveTokenAsync(token);   
-                tokenInput.Box.Text = token;       // в поле показываем, только если успешно токен попал в бд
+                await api.SaveTokenAsync(token);   // сначала запись в БД
+                tokenInput.Box.Text = token;       // в поле показываем, только если запись прошла
             }
             catch (Exception ex)
             {
-                string text = ex is System.Net.Http.HttpRequestException
-                    ? "Не удалось связаться с сервером"
-                    : ex.Message;
-                ThemedMessageBox.Show(text, "Не удалось создать токен", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowError("Не удалось создать токен", ex);
             }
             finally
             {
@@ -234,6 +262,14 @@ namespace MeetingsDashBoard
         void BuildUsersSection()
         {
             Controls.Add(Caption("ПОЛЬЗОВАТЕЛИ", 28, 232));
+            Controls.Add(new Label
+            {
+                Text = "Нажмите на ячейку, чтобы изменить. Enter сохраняет, Esc отменяет.",
+                ForeColor = Theme.TextMuted,
+                Font = new Font("Segoe UI", 9f),
+                AutoSize = true,
+                Location = new Point(130, 231)
+            });
 
             var refresh = new LinkLabel
             {
@@ -246,7 +282,7 @@ namespace MeetingsDashBoard
                 ActiveLinkColor = Color.White,
                 VisitedLinkColor = Theme.AccentHi,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right                  
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             refresh.LinkClicked += async (s, e) => await LoadUsersAsync();
             Controls.Add(refresh);
@@ -271,7 +307,6 @@ namespace MeetingsDashBoard
                 AllowUserToResizeRows = false,
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
                 MultiSelect = false,
-                ReadOnly = true,
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
             };
             grid.RowTemplate.Height = 46;
@@ -291,9 +326,23 @@ namespace MeetingsDashBoard
             grid.DefaultCellStyle.Padding = new Padding(10, 0, 10, 0);
             grid.AlternatingRowsDefaultCellStyle.BackColor = ColorTranslator.FromHtml("#1A1036");
 
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ФИО", FillWeight = 38 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "EMAIL", FillWeight = 36 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "РОЛЬ", FillWeight = 20 });
+            // ФИО разбито на три колонки: в БД это три отдельных поля
+            colLast = new DataGridViewTextBoxColumn { HeaderText = "ФАМИЛИЯ", FillWeight = 17, MaxInputLength = 100 };
+            colFirst = new DataGridViewTextBoxColumn { HeaderText = "ИМЯ", FillWeight = 15, MaxInputLength = 100 };
+            colMiddle = new DataGridViewTextBoxColumn { HeaderText = "ОТЧЕСТВО", FillWeight = 17, MaxInputLength = 100 };
+            colEmail = new DataGridViewTextBoxColumn { HeaderText = "EMAIL", FillWeight = 26, MaxInputLength = 255 };
+
+            colRole = new DataGridViewComboBoxColumn
+            {
+                HeaderText = "РОЛЬ",
+                FillWeight = 16,
+                DataSource = Roles,
+                ValueMember = "Id",
+                DisplayMember = "Name",
+                ValueType = typeof(int),
+                DisplayStyle = DataGridViewComboBoxDisplayStyle.Nothing,   // в покое обычный текст, список только при редактировании
+                FlatStyle = FlatStyle.Flat
+            };
 
             colActive = new DataGridViewCheckBoxColumn
             {
@@ -301,14 +350,21 @@ namespace MeetingsDashBoard
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
                 Width = 110,
                 Resizable = DataGridViewTriState.False,
-                SortMode = DataGridViewColumnSortMode.NotSortable
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+                ReadOnly = true      // галочку переключаем сами, по клику (см. Grid_CellMouseClick)
             };
             colActive.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
-            grid.Columns.Add(colActive);
+
+            grid.Columns.AddRange(colLast, colFirst, colMiddle, colEmail, colRole, colActive);
 
             grid.CellPainting += Grid_CellPainting;
             grid.CellFormatting += Grid_CellFormatting;
+            grid.CellClick += Grid_CellClick;
             grid.CellMouseClick += Grid_CellMouseClick;
+            grid.CurrentCellDirtyStateChanged += Grid_CurrentCellDirtyStateChanged;
+            grid.CellValueChanged += Grid_CellValueChanged;
+            grid.EditingControlShowing += Grid_EditingControlShowing;
+            grid.DataError += (s, e) => e.ThrowException = false;   // например, если у пользователя роль, которой нет в списке
             grid.CellMouseEnter += (s, e) =>
                 grid.Cursor = (e.RowIndex >= 0 && e.ColumnIndex == colActive.Index) ? Cursors.Hand : Cursors.Default;
             grid.CellMouseLeave += (s, e) => grid.Cursor = Cursors.Default;
@@ -370,26 +426,197 @@ namespace MeetingsDashBoard
                 e.CellStyle.ForeColor = Theme.TextMuted;
         }
 
-        // Клик по чекбоксу: пока переключается только на экране
-        void Grid_CellMouseClick(object sender, DataGridViewCellMouseEventArgs e)
+        // Тёмные поля редактирования
+        void Grid_EditingControlShowing(object sender, DataGridViewEditingControlShowingEventArgs e)
+        {
+            e.CellStyle.BackColor = Theme.Card;
+            e.CellStyle.ForeColor = Theme.TextMain;
+
+            var cb = e.Control as ComboBox;
+            if (cb != null)
+            {
+                cb.FlatStyle = FlatStyle.Flat;
+                cb.BackColor = Theme.Card;
+                cb.ForeColor = Theme.TextMain;
+            }
+        }
+
+        // Один клик по ячейке начинает редактирование; у роли сразу раскрывается список
+        void Grid_CellClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.ColumnIndex == colActive.Index) return;
+
+            grid.CurrentCell = grid.Rows[e.RowIndex].Cells[e.ColumnIndex];
+            if (grid.BeginEdit(true))
+            {
+                var cb = grid.EditingControl as ComboBox;
+                if (cb != null) cb.DroppedDown = true;
+            }
+        }
+
+        // Выбор в списке ролей применяем сразу, а не при уходе из ячейки
+        void Grid_CurrentCellDirtyStateChanged(object sender, EventArgs e)
+        {
+            if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewComboBoxCell)
+                BeginInvoke(new Action(() => grid.EndEdit()));
+        }
+
+        // Значение ячейки изменилось (пользователь закончил редактирование): сохраняем строку
+        async void Grid_CellValueChanged(object sender, DataGridViewCellEventArgs e)
+        {
+            if (suppress || e.RowIndex < 0) return;
+            await SaveRowAsync(grid.Rows[e.RowIndex]);
+        }
+
+        // Клик по чекбоксу «Активна»
+        async void Grid_CellMouseClick(object sender, DataGridViewCellMouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left || e.RowIndex < 0 || e.ColumnIndex != colActive.Index) return;
 
-            var row = grid.Rows[e.RowIndex];
-            var user = row.Tag as AdminUser;
-            if (user == null) return;
+            grid.EndEdit();   // если в этой строке что-то редактировалось, фиксируем
 
-            // TODO: позже здесь запрос на сервер, который меняет isActive в БД
-            user.IsActive = !user.IsActive;
-            row.Cells[colActive.Index].Value = user.IsActive;
+            var row = grid.Rows[e.RowIndex];
+            var cell = row.Cells[colActive.Index];
+
+            suppress = true;
+            try { cell.Value = !Convert.ToBoolean(cell.Value); }
+            finally { suppress = false; }
+
+            await SaveRowAsync(row);
+        }
+
+        // ---------- Сохранение изменений строки на сервер ----------
+        async Task SaveRowAsync(DataGridViewRow row)
+        {
+            // если по этой строке уже идёт сохранение, оно после завершения перепроверит строку само
+            if (saving.Contains(row)) return;
+            saving.Add(row);
+
+            try
+            {
+                while (true)
+                {
+                    var saved = row.Tag as AdminUser;           // что сейчас в БД
+                    if (saved == null || row.Index < 0) return;
+
+                    try
+                    {
+                        AdminUser edited = ReadRow(row, saved); // что сейчас в таблице
+                        if (SameData(saved, edited)) return;    // менять нечего
+
+                        await api.UpdateUserAsync(edited);
+
+                        row.Tag = edited;
+                        if (row.Index >= 0) grid.InvalidateRow(row.Index);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (row.Index >= 0) RevertRow(row, saved);   // возвращаем прежние значения
+                        ShowError("Не удалось сохранить изменения", ex);
+                        return;
+                    }
+                }
+            }
+            finally
+            {
+                saving.Remove(row);
+            }
+        }
+
+        AdminUser ReadRow(DataGridViewRow row, AdminUser saved)
+        {
+            object roleValue = row.Cells[colRole.Index].Value;
+            string middle = Clean(row.Cells[colMiddle.Index].Value);
+
+            return new AdminUser
+            {
+                Id = saved.Id,
+                LastName = Clean(row.Cells[colLast.Index].Value),
+                FirstName = Clean(row.Cells[colFirst.Index].Value),
+                MiddleName = middle.Length == 0 ? null : middle,
+                Email = Clean(row.Cells[colEmail.Index].Value),
+                Role = roleValue == null ? saved.Role : Convert.ToInt32(roleValue),
+                IsActive = Convert.ToBoolean(row.Cells[colActive.Index].Value)
+            };
+        }
+
+        void RevertRow(DataGridViewRow row, AdminUser saved)
+        {
+            suppress = true;
+            try
+            {
+                row.Cells[colLast.Index].Value = saved.LastName;
+                row.Cells[colFirst.Index].Value = saved.FirstName;
+                row.Cells[colMiddle.Index].Value = saved.MiddleName;
+                row.Cells[colEmail.Index].Value = saved.Email;
+                row.Cells[colRole.Index].Value = saved.Role;
+                row.Cells[colActive.Index].Value = saved.IsActive;
+            }
+            finally
+            {
+                suppress = false;
+            }
             grid.InvalidateRow(row.Index);
         }
 
-        
-
-        static System.Windows.Forms.Label Caption(string text, int x, int y)
+        static string Clean(object value)
         {
-            return new System.Windows.Forms.Label
+            return (Convert.ToString(value) ?? "").Trim();
+        }
+
+        static bool SameData(AdminUser a, AdminUser b)
+        {
+            return Clean(a.LastName) == Clean(b.LastName)
+                && Clean(a.FirstName) == Clean(b.FirstName)
+                && Clean(a.MiddleName) == Clean(b.MiddleName)
+                && Clean(a.Email) == Clean(b.Email)
+                && a.Role == b.Role
+                && a.IsActive == b.IsActive;
+        }
+
+        // ---------- Загрузка пользователей с сервера ----------
+        async Task LoadUsersAsync()
+        {
+            try
+            {
+                List<AdminUser> users = await api.GetAdminUsersAsync();
+
+                grid.CancelEdit();
+                grid.CurrentCell = null;
+
+                suppress = true;
+                try
+                {
+                    grid.Rows.Clear();
+                    foreach (var u in users)
+                    {
+                        int i = grid.Rows.Add(u.LastName, u.FirstName, u.MiddleName, u.Email, u.Role, u.IsActive);
+                        grid.Rows[i].Tag = u;
+                    }
+                }
+                finally
+                {
+                    suppress = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowError("Не удалось загрузить пользователей", ex);
+            }
+        }
+
+        // ---------- Мелкие помощники ----------
+        static void ShowError(string title, Exception ex)
+        {
+            string text = ex is System.Net.Http.HttpRequestException
+                ? "Не удалось связаться с сервером"
+                : ex.Message;
+            ThemedMessageBox.Show(text, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        static Label Caption(string text, int x, int y)
+        {
+            return new Label
             {
                 Text = text,
                 ForeColor = Theme.TextMuted,
@@ -399,42 +626,9 @@ namespace MeetingsDashBoard
             };
         }
 
-        static string RoleName(int role)
+        static string Initial(string s)
         {
-            switch (role)
-            {
-                case 1: return "Заместитель директора";
-                case 2: return "Секретарь";
-                case 0: return "Администратор";
-                case 3: return "Секретарь";
-                default: return "Роль " + role;
-            }
-        }
-
-        async Task LoadUsersAsync()
-        {
-            try
-            {
-                List<AdminUser> users = await api.GetAdminUsersAsync();
-
-                grid.Rows.Clear();
-                foreach (var u in users)
-                {
-                    string fio = string.Join(" ", new[] { u.LastName, u.FirstName, u.MiddleName }
-                        .Where(s => !string.IsNullOrWhiteSpace(s)));
-
-                    int i = grid.Rows.Add(fio, u.Email, RoleName(u.Role), u.IsActive);
-                    grid.Rows[i].Tag = u;
-                }
-            }
-            catch (Exception ex)
-            {
-                string text = ex is System.Net.Http.HttpRequestException
-                    ? "Не удалось связаться с сервером"
-                    : ex.Message;
-                ThemedMessageBox.Show(text, "Не удалось загрузить пользователей",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            return string.IsNullOrWhiteSpace(s) ? "" : s.Trim().Substring(0, 1).ToUpper();
         }
     }
 }

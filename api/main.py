@@ -8,6 +8,9 @@ import secrets
 import string
 import re
 import os
+import math
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 import jwt, secrets 
 from dotenv import load_dotenv
@@ -23,7 +26,7 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9]{15}")
 
 
 ADMIN_ROLE = 0                  
-ALLOWED_ROLES = {1, 2, 3}       
+ALLOWED_ROLES = {0, 1, 2, 3}       
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 TOKEN_RE = re.compile(r"[A-Za-z0-9]{15}")
@@ -99,8 +102,65 @@ def get_user(user_id: str):
         cursor.close()
         connection.close()
 
+# ---------- защита от подбора пароля ----------
+LOCK_AFTER_FAILS = 2        # после стольких неверных попыток подряд вход блокируется
+LOCK_SECONDS = 10           # на сколько секунд; каждая следующая неверная попытка снова блокирует на столько же
+FAIL_WINDOW = 15 * 60       # если неверных попыток долго не было, счётчик сбрасывается (секунды)
+
+_attempts = {}              # email -> {"fails": int, "locked_until": float, "last": float}
+_attempts_lock = threading.Lock()
+
+
+def _attempt_key(email: str) -> str:
+    return email.strip().lower()
+
+
+def login_lock_remaining(email: str) -> int:
+    """Сколько секунд ещё действует блокировка (0, если вход свободен)."""
+    with _attempts_lock:
+        rec = _attempts.get(_attempt_key(email))
+        if rec is None:
+            return 0
+        left = rec["locked_until"] - time.monotonic()
+        return math.ceil(left) if left > 0 else 0
+
+
+def login_register_failure(email: str) -> int:
+    """Записывает неверную попытку. Возвращает секунды блокировки (0, если блокировки нет)."""
+    now = time.monotonic()
+    with _attempts_lock:
+        if len(_attempts) > 1000:   # чистим старые записи, чтобы словарь не разрастался
+            for k in [k for k, r in _attempts.items() if now - r["last"] > FAIL_WINDOW]:
+                del _attempts[k]
+
+        rec = _attempts.setdefault(_attempt_key(email), {"fails": 0, "locked_until": 0.0, "last": now})
+        if now - rec["last"] > FAIL_WINDOW:
+            rec["fails"] = 0
+        rec["fails"] += 1
+        rec["last"] = now
+
+        if rec["fails"] >= LOCK_AFTER_FAILS:
+            rec["locked_until"] = now + LOCK_SECONDS
+            return LOCK_SECONDS
+        return 0
+
+
+def login_register_success(email: str):
+    with _attempts_lock:
+        _attempts.pop(_attempt_key(email), None)
+
+
 @app.post("/login")
 def login(data: LoginRequest):
+    # во время блокировки пароль вообще не проверяем
+    left = login_lock_remaining(data.email)
+    if left > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Слишком много попыток входа. Повторите через {left} с",
+            headers={"Retry-After": str(left)},
+        )
+
     connection = None
     cursor = None
 
@@ -110,10 +170,16 @@ def login(data: LoginRequest):
         cursor.execute("SELECT id, email, passwordHash, firstName, lastName, middleName, isActive, role FROM users WHERE email = %s", (data.email,))
         user = cursor.fetchone()
 
-        if user is None:
+        if user is None or not password_hasher.verify(data.password, user["passwordHash"]):
+            lock = login_register_failure(data.email)
+            if lock:
+                raise HTTPException(
+                    status_code=401,
+                    detail=f"Неверный Email или пароль. Вход заблокирован на {lock} с",
+                    headers={"Retry-After": str(lock)},
+                )
             raise HTTPException(status_code=401, detail="Неверный Email или пароль")
-        if not password_hasher.verify(data.password, user["passwordHash"]):
-            raise HTTPException(status_code=401,detail="Неверный Email или пароль")
+        login_register_success(data.email)
         if not user["isActive"]:
             raise HTTPException(status_code=403,detail="Аккаунт не активен")
         return {
@@ -127,6 +193,7 @@ def login(data: LoginRequest):
                 "middleName": user["middleName"],
                 "role": user["role"]
             },
+            "token": create_token(user["id"]),
         }
     except HTTPException:
         raise
@@ -255,28 +322,28 @@ def require_admin(creds: HTTPAuthorizationCredentials = Depends(bearer)):
 
     if user is None or not user["isActive"]:
         raise HTTPException(status_code=401, detail="Требуется повторный вход")
-    if user["role"] != ADMIN_ROLE:
+    if str(user["role"]) != str(ADMIN_ROLE):
         raise HTTPException(status_code=403, detail="Недостаточно прав")
     return user
 
-#@app.get("/admin/users")
-#def admin_list_users(admin=Depends(require_admin)):
-#    connection = get_connection()
-#    cursor = connection.cursor(dictionary=True)
-#    try:
-#        cursor.execute(
-#            "SELECT id, email, firstName, middleName, lastName, role, isActive "
-#            "FROM users ORDER BY lastName, firstName"
-#        )
-#        users = cursor.fetchall()
-#        for u in users:
-#            u["isActive"] = bool(u["isActive"])
-#        return users
-#    except mysql.connector.Error:
-#        raise HTTPException(status_code=500, detail="Database error")
-#    finally:
-#        cursor.close()
-#        connection.close()
+@app.get("/admin/users")
+def admin_list_users(admin=Depends(require_admin)):
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            "SELECT id, email, firstName, middleName, lastName, role, isActive "
+            "FROM users ORDER BY lastName, firstName"
+        )
+        users = cursor.fetchall()
+        for u in users:
+            u["isActive"] = bool(u["isActive"])
+        return users
+    except mysql.connector.Error:
+        raise HTTPException(status_code=500, detail="Database error")
+    finally:
+        cursor.close()
+        connection.close()
 
 
 class UserUpdate(BaseModel):

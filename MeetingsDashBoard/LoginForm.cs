@@ -378,7 +378,7 @@ public class LoginForm : Form
             LinkColor = Theme.AccentHi,
             ActiveLinkColor = Color.White,
             VisitedLinkColor = Theme.AccentHi,
-            LinkBehavior = LinkBehavior.HoverUnderline            
+            LinkBehavior = LinkBehavior.HoverUnderline
         };
         Controls.Add(linkForgot);
 
@@ -452,6 +452,44 @@ public class LoginForm : Form
     {
         lblError.Text = message;
     }
+    // ---------- Блокировка входа после неверных попыток ----------
+    System.Windows.Forms.Timer lockTimer;
+    int lockLeft;
+
+    void StartLockout(int seconds)
+    {
+        lockLeft = seconds;
+        btnLogin.Enabled = false;
+        ShowLockout();
+
+        if (lockTimer == null)
+        {
+            lockTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            lockTimer.Tick += (s, e) =>
+            {
+                lockLeft--;
+                if (lockLeft <= 0)
+                {
+                    lockTimer.Stop();
+                    btnLogin.Text = "Войти";
+                    btnLogin.Enabled = true;
+                    ShowError("");
+                }
+                else
+                {
+                    ShowLockout();
+                }
+            };
+        }
+        lockTimer.Start();
+    }
+
+    void ShowLockout()
+    {
+        btnLogin.Text = "Подождите " + lockLeft + " с";
+        ShowError("Вход заблокирован. Повторите через " + lockLeft + " с");
+    }
+
     public LoginResponse Result { get; private set; }
 
     async void BtnLogin_Click(object sender, EventArgs e)
@@ -464,7 +502,7 @@ public class LoginForm : Form
 
         ShowError("");
         await AuthorizeUser();
-        
+
 
 
     }
@@ -484,6 +522,12 @@ public class LoginForm : Form
             // Проверяем результат авторизации
             if (result == null || !result.Success)
             {
+                if (result != null && result.RetryAfter > 0)
+                {
+                    StartLockout(result.RetryAfter);   // сервер заблокировал вход: ждём
+                    return;
+                }
+
                 ThemedMessageBox.Show(
                     result?.Message ?? "Не удалось выполнить вход",
                     "Ошибка авторизации",
@@ -523,14 +567,14 @@ public class LoginForm : Form
                 }
                 else if (role == 0)//админ
                 {
-                    AdminForm af = new AdminForm((result.User.middleName + " "+ result.User.firstName + " " + result.User.lastName).ToString(), "Администратор");
+                    AdminForm af = new AdminForm(result);   // форма сама берёт из result ФИО, роль и токен входа
                     Hide();
                     af.ShowDialog();
                     Show();
                     inputPass.Box.Clear();
                     inputEmail.Box.Clear();
-                    
-                }            
+
+                }
             }
             else
             {
