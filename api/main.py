@@ -31,7 +31,7 @@ ALLOWED_ROLES = {0, 1, 2, 3}
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 TOKEN_RE = re.compile(r"[A-Za-z0-9]{15}")
 
-bearer = HTTPBearer()
+bearer = HTTPBearer(auto_error=False)   # без токена отвечаем сами, по-русски
 SECRET_KEY = os.environ["JWT_SECRET"]
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -79,7 +79,7 @@ def get_users():
         return cursor.fetchall()
     
     except mysql.connector.Error:
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -94,10 +94,10 @@ def get_user(user_id: str):
 
         user = cursor.fetchone()
         if user is None:
-          raise HTTPException(status_code=404, detail="User not found")
+          raise HTTPException(status_code=404, detail="Пользователь не найден")
         return user
     except mysql.connector.Error:
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -270,7 +270,7 @@ def register(data: RegisterRequest):
 #        raise HTTPException(status_code=409, detail="Такой токен уже существует")
 #    except mysql.connector.Error:
 #        connection.rollback()
-#        raise HTTPException(status_code=500, detail="Database error")
+#        raise HTTPException(status_code=500, detail="Ошибка базы данных")
 #    finally:
 #        cursor.close()
 #        connection.close()
@@ -290,7 +290,7 @@ def register(data: RegisterRequest):
 #            u["isActive"] = bool(u["isActive"])
 #        return users
 #    except mysql.connector.Error:
-#        raise HTTPException(status_code=500, detail="Database error")
+#        raise HTTPException(status_code=500, detail="Ошибка базы данных")
 #    finally:
 #        cursor.close()
 #        connection.close()
@@ -304,8 +304,10 @@ def create_token(user_id: str) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
-def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)):
+def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)):
     """Любой вошедший активный пользователь. Кто это, определяем по токену входа."""
+    if creds is None:
+        raise HTTPException(status_code=401, detail="Требуется повторный вход")
     try:
         data = jwt.decode(creds.credentials, SECRET_KEY, algorithms=["HS256"])
     except jwt.PyJWTError:
@@ -345,7 +347,7 @@ def admin_list_users(admin=Depends(require_admin)):
             u["isActive"] = bool(u["isActive"])
         return users
     except mysql.connector.Error:
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -405,7 +407,7 @@ def admin_update_user(user_id: str, body: UserUpdate, admin=Depends(require_admi
         return {"success": True}
     except mysql.connector.Error:
         connection.rollback()
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -434,7 +436,7 @@ def admin_save_token(body: TokenRequest, admin=Depends(require_admin)):
         raise HTTPException(status_code=409, detail="Такой токен уже существует")
     except mysql.connector.Error:
         connection.rollback()
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -472,7 +474,7 @@ def reset_password(body: ResetPasswordRequest):
         return {"success": True}
     except mysql.connector.Error:
         connection.rollback()
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -481,9 +483,7 @@ def reset_password(body: ResetPasswordRequest):
 # =====================================================================
 #  ЗАЯВКИ
 # =====================================================================
-REQUESTS_TABLE = "requests"          # имя таблицы заявок в БД (если у тебя другое, поменяй здесь)
-CATEGORIES_TABLE = "categories"      # имя таблицы категорий в БД (если другое, поменяй здесь)
-
+from datetime import time as dtime   # (модуль time выше занят под блокировку входа)
 
 # Список категорий для выпадающего списка (нужен вход, права не важны)
 @app.get("/categories")
@@ -492,12 +492,12 @@ def list_categories(user=Depends(get_current_user)):
     cursor = connection.cursor(dictionary=True)
     try:
         cursor.execute(
-            f"SELECT idcategories AS id, categoryName AS name FROM `{CATEGORIES_TABLE}` ORDER BY idcategories"
+            f"SELECT idcategories AS id, categoryName AS name FROM categories_of_requests ORDER BY idcategories"
         )
         return cursor.fetchall()
     except mysql.connector.Error as e:
         print(f"[categories] ошибка БД: {e}")
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()
@@ -523,19 +523,23 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Название: максимум 150 символов")
     if description and len(description) > 255:
         raise HTTPException(status_code=400, detail="Описание: максимум 255 символов")
+    if body.date.weekday() >= 5:
+        raise HTTPException(status_code=400, detail="Заявки на выходные дни не принимаются")
+    if not (dtime(8, 0) <= body.date.time() <= dtime(17, 0)):
+        raise HTTPException(status_code=400, detail="Время заявки: с 08:00 до 17:00")
 
     connection = get_connection()
     cursor = connection.cursor()
     try:
         cursor.execute(
-            f"SELECT 1 FROM `{CATEGORIES_TABLE}` WHERE idcategories = %s", (body.categoryId,)
+            f"SELECT 1 FROM categories_of_requests WHERE idcategories = %s", (body.categoryId,)
         )
         if cursor.fetchone() is None:
             raise HTTPException(status_code=400, detail="Неизвестная категория")
 
         cursor.execute(
             f"""
-            INSERT INTO `{REQUESTS_TABLE}`
+            INSERT INTO requests
                 (requestUser, requestDate, requestsCategory, requestName,
                  requestDescription, requestApprove, requestSecret)
             VALUES (%s, %s, %s, %s, %s, 0, %s)
@@ -547,7 +551,7 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
     except mysql.connector.Error as e:
         connection.rollback()
         print(f"[requests] ошибка БД: {e}")
-        raise HTTPException(status_code=500, detail="Database error")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
         connection.close()

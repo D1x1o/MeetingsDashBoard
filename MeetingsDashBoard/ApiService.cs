@@ -29,18 +29,54 @@ namespace MeetingsDashBoard
         {
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
-        private static string ExtractError(string result)
+        // Текст ошибки из ответа сервера. Всё, что пришло не по-русски (тексты FastAPI и т. п.), заменяем русским по коду ответа
+        private static string ExtractError(string result, System.Net.HttpStatusCode status)
         {
+            string message = null;
             try
             {
                 var detail = JObject.Parse(result)["detail"];
                 if (detail != null && detail.Type == JTokenType.String)
-                    return detail.ToString() == "Not authenticated" ? "Требуется повторный вход" : detail.ToString();
-                if (detail != null && detail.Type == JTokenType.Array)
-                    return "Проверьте введённые данные";
+                    message = detail.ToString();
+                else if (detail != null && detail.Type == JTokenType.Array)
+                    message = "Проверьте введённые данные";
             }
             catch { }
-            return "Ошибка сервера";
+
+            if (message == "Not authenticated") return "Требуется повторный вход";
+            if (!string.IsNullOrWhiteSpace(message) && HasCyrillic(message)) return message;
+
+            switch ((int)status)
+            {
+                case 400: return "Некорректный запрос";
+                case 401: return "Требуется повторный вход";
+                case 403: return "Недостаточно прав";
+                case 404: return "Адрес не найден на сервере. Обновите и перезапустите сервер";
+                case 405: return "Сервер не поддерживает этот запрос. Обновите и перезапустите сервер";
+                case 409: return "Такая запись уже существует";
+                case 422: return "Проверьте введённые данные";
+                case 429: return "Слишком много попыток. Повторите позже";
+                default:
+                    return (int)status >= 500 ? "Ошибка сервера. Попробуйте позже" : "Не удалось выполнить запрос";
+            }
+        }
+
+        private static bool HasCyrillic(string s)
+        {
+            foreach (char c in s)
+                if ((c >= '\u0410' && c <= '\u044F') || c == '\u0401' || c == '\u0451') return true;
+            return false;
+        }
+
+        // Понятный пользователю текст по любому исключению (для окон и надписей с ошибкой)
+        public static string ErrorText(Exception ex)
+        {
+            if (ex is HttpRequestException || ex is TaskCanceledException)
+                return "Не удалось связаться с сервером";
+
+            return !string.IsNullOrWhiteSpace(ex.Message) && HasCyrillic(ex.Message)
+                ? ex.Message
+                : "Произошла ошибка. Попробуйте ещё раз";
         }
         public async Task<List<AdminUser>> GetAdminUsersAsync()
         {
@@ -48,7 +84,7 @@ namespace MeetingsDashBoard
             {
                 string result = await response.Content.ReadAsStringAsync();
                 if (!response.IsSuccessStatusCode)
-                    throw new Exception(ExtractError(result));
+                    throw new Exception(ExtractError(result, response.StatusCode));
                 return JsonConvert.DeserializeObject<List<AdminUser>>(result);
             }
         }
@@ -80,7 +116,7 @@ namespace MeetingsDashBoard
             {
                 string result = await response.Content.ReadAsStringAsync();
                 if (!response.IsSuccessStatusCode)
-                    throw new Exception(ExtractError(result));
+                    throw new Exception(ExtractError(result, response.StatusCode));
                 return JsonConvert.DeserializeObject<List<CategoryItem>>(result);
             }
         }
@@ -101,7 +137,7 @@ namespace MeetingsDashBoard
             using (HttpResponseMessage response = await client.PostAsync(API_URL + "/requests", content))
             {
                 if (!response.IsSuccessStatusCode)
-                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync()));
+                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync(), response.StatusCode));
             }
         }
 
@@ -121,7 +157,7 @@ namespace MeetingsDashBoard
             using (HttpResponseMessage response = await client.PutAsync($"{API_URL}/admin/users/{u.Id}", content))
             {
                 if (!response.IsSuccessStatusCode)
-                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync()));
+                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync(), response.StatusCode));
             }
         }
 
@@ -152,7 +188,7 @@ namespace MeetingsDashBoard
 
                             if (detail != null && detail.Type == JTokenType.String)
                             {
-                                errorMessage = detail.ToString();
+                                errorMessage = HasCyrillic(detail.ToString()) ? detail.ToString() : "Ошибка авторизации";
                             }
                             else if (detail != null && detail.Type == JTokenType.Array)
                             {

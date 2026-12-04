@@ -558,7 +558,10 @@ public class LoginForm : Form
                 );
                 if (role == 1) //зам директора
                 {
-                    ThemedMessageBox.Show($"зам директора: {role}");
+                    Hide();
+                    RequestForm rf = new RequestForm(result);
+                    rf.ShowDialog();
+                    Show();
                 }
                 else if (role == 2) //секретарь
                 {
