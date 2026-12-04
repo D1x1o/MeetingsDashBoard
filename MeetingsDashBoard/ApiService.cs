@@ -73,6 +73,38 @@ namespace MeetingsDashBoard
             }
         }
 
+        // Категории заявок (для выпадающего списка)
+        public async Task<List<CategoryItem>> GetCategoriesAsync()
+        {
+            using (HttpResponseMessage response = await client.GetAsync(API_URL + "/categories"))
+            {
+                string result = await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(result));
+                return JsonConvert.DeserializeObject<List<CategoryItem>>(result);
+            }
+        }
+
+        // Создать заявку. Автора сервер определяет сам по токену входа
+        public async Task CreateRequestAsync(int categoryId, string name, DateTime date, string description, bool isSecret)
+        {
+            string json = JsonConvert.SerializeObject(new
+            {
+                categoryId = categoryId,
+                name = name,
+                date = date.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                description = string.IsNullOrWhiteSpace(description) ? null : description,
+                isSecret = isSecret
+            });
+
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await client.PostAsync(API_URL + "/requests", content))
+            {
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync()));
+            }
+        }
+
         public async Task UpdateUserAsync(AdminUser u)
         {
             string json = JsonConvert.SerializeObject(new
@@ -193,6 +225,15 @@ namespace MeetingsDashBoard
         [JsonProperty("detail")]
         public string Detail { get; set; }
     }
+    public class CategoryItem
+    {
+        [JsonProperty("id")]
+        public int Id { get; set; }
+
+        [JsonProperty("name")]
+        public string Name { get; set; }
+    }
+
     public class AdminUser
     {
         [JsonProperty("id")] public string Id { get; set; }

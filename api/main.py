@@ -304,8 +304,8 @@ def create_token(user_id: str) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
-def require_admin(creds: HTTPAuthorizationCredentials = Depends(bearer)):
-    """Пускает только активного администратора. Роль берётся из БД, а не из токена."""
+def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)):
+    """Любой вошедший активный пользователь. Кто это, определяем по токену входа."""
     try:
         data = jwt.decode(creds.credentials, SECRET_KEY, algorithms=["HS256"])
     except jwt.PyJWTError:
@@ -322,7 +322,12 @@ def require_admin(creds: HTTPAuthorizationCredentials = Depends(bearer)):
 
     if user is None or not user["isActive"]:
         raise HTTPException(status_code=401, detail="Требуется повторный вход")
-    if str(user["role"]) != str(ADMIN_ROLE):
+    return user
+
+
+def require_admin(user=Depends(get_current_user)):
+    """Пускает только администратора. Роль берётся из БД, а не из токена."""
+    if str(user["role"]) != str(ADMIN_ROLE):   # сравниваем как строки: в БД роль может быть и числом, и текстом
         raise HTTPException(status_code=403, detail="Недостаточно прав")
     return user
 
@@ -467,6 +472,81 @@ def reset_password(body: ResetPasswordRequest):
         return {"success": True}
     except mysql.connector.Error:
         connection.rollback()
+        raise HTTPException(status_code=500, detail="Database error")
+    finally:
+        cursor.close()
+        connection.close()
+
+
+# =====================================================================
+#  ЗАЯВКИ
+# =====================================================================
+REQUESTS_TABLE = "requests"          # имя таблицы заявок в БД (если у тебя другое, поменяй здесь)
+CATEGORIES_TABLE = "categories"      # имя таблицы категорий в БД (если другое, поменяй здесь)
+
+
+# Список категорий для выпадающего списка (нужен вход, права не важны)
+@app.get("/categories")
+def list_categories(user=Depends(get_current_user)):
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            f"SELECT idcategories AS id, categoryName AS name FROM `{CATEGORIES_TABLE}` ORDER BY idcategories"
+        )
+        return cursor.fetchall()
+    except mysql.connector.Error as e:
+        print(f"[categories] ошибка БД: {e}")
+        raise HTTPException(status_code=500, detail="Database error")
+    finally:
+        cursor.close()
+        connection.close()
+
+
+class RequestCreate(BaseModel):
+    categoryId: int
+    name: str
+    date: datetime                    # дата и время заявки, например 2026-12-15T14:30:00
+    description: Optional[str] = None
+    isSecret: bool = False
+
+
+# Создать заявку. Автор (requestUser) берётся из токена входа, а не из запроса
+@app.post("/requests", status_code=201)
+def create_request(body: RequestCreate, user=Depends(get_current_user)):
+    name = body.name.strip()
+    description = (body.description or "").strip() or None
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Введите название заявки")
+    if len(name) > 150:
+        raise HTTPException(status_code=400, detail="Название: максимум 150 символов")
+    if description and len(description) > 255:
+        raise HTTPException(status_code=400, detail="Описание: максимум 255 символов")
+
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            f"SELECT 1 FROM `{CATEGORIES_TABLE}` WHERE idcategories = %s", (body.categoryId,)
+        )
+        if cursor.fetchone() is None:
+            raise HTTPException(status_code=400, detail="Неизвестная категория")
+
+        cursor.execute(
+            f"""
+            INSERT INTO `{REQUESTS_TABLE}`
+                (requestUser, requestDate, requestsCategory, requestName,
+                 requestDescription, requestApprove, requestSecret)
+            VALUES (%s, %s, %s, %s, %s, 0, %s)
+            """,
+            (user["id"], body.date, body.categoryId, name, description, 1 if body.isSecret else 0),
+        )
+        connection.commit()
+        return {"success": True, "id": cursor.lastrowid}
+    except mysql.connector.Error as e:
+        connection.rollback()
+        print(f"[requests] ошибка БД: {e}")
         raise HTTPException(status_code=500, detail="Database error")
     finally:
         cursor.close()
