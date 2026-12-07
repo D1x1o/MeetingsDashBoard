@@ -265,6 +265,7 @@ namespace MeetingsDashBoard
     {
         readonly TextBox text;
         string digits = "";                      // введённые цифры, до 4 штук
+        public event Action ValueChanged;
 
         public TimeBox() : base(MakeText())
         {
@@ -312,6 +313,7 @@ namespace MeetingsDashBoard
         {
             digits = hour.ToString("00") + minute.ToString("00");
             Render();
+            ValueChanged?.Invoke();
         }
 
         string Display()
@@ -371,6 +373,7 @@ namespace MeetingsDashBoard
             }
 
             Render();
+            ValueChanged?.Invoke();
         }
 
         void Text_KeyDown(object sender, KeyEventArgs e)
@@ -379,6 +382,7 @@ namespace MeetingsDashBoard
             {
                 digits = "";
                 Render();
+                ValueChanged?.Invoke();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
             }
@@ -502,15 +506,14 @@ namespace MeetingsDashBoard
             timeBox.SetTime(slot.Hour, slot.Minute);
             Controls.Add(dateBox);
             Controls.Add(timeBox);
+            timeBox.Leave += (s, e) => UpdateDurations();
+            timeBox.KeyUp += (s, e) => UpdateDurations();
 
             // Продолжительность (слева) и признак секретной заявки (справа)
             Controls.Add(Caption("ПРОДОЛЖИТЕЛЬНОСТЬ", X, 368));
             duration = new RoundedCombo { Location = new Point(X, 390), Size = new Size(250, 46) };
-            duration.Combo.DataSource = DurationItem.All();
-            duration.Combo.DisplayMember = "Name";
-            duration.Combo.ValueMember = "Minutes";
-            duration.Combo.SelectedIndex = 1;   // по умолчанию 1 час
             Controls.Add(duration);
+            UpdateDurations();
 
             // Описание (необязательно, несколько строк)
             Controls.Add(Caption("ОПИСАНИЕ (НЕОБЯЗАТЕЛЬНО)", X, 454));
@@ -587,6 +590,34 @@ namespace MeetingsDashBoard
                 d = d.Date.AddDays(1).AddHours(9);
 
             return d;
+        }
+        // Обновляем список продолжительности в зависимости от времени начала
+        void UpdateDurations()
+        {
+            if (timeBox == null || duration == null || !timeBox.IsComplete)
+                return;
+
+            int startMinutes = (int)timeBox.Value.TotalMinutes;
+            int availableMinutes = 17 * 60 - startMinutes;
+
+            var items = new List<DurationItem>();
+
+            for (int m = 30; m <= availableMinutes; m += 30)
+            {
+                items.Add(new DurationItem
+                {
+                    Minutes = m,
+                    Name = Ui.DurationText(m)
+                });
+            }
+
+            duration.Combo.DataSource = null;
+            duration.Combo.DataSource = items;
+            duration.Combo.DisplayMember = "Name";
+            duration.Combo.ValueMember = "Minutes";
+
+            if (items.Count == 0)
+                duration.Combo.SelectedIndex = -1;
         }
 
         // Список категорий берём с сервера
