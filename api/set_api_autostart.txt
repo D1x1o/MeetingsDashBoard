@@ -1,0 +1,2 @@
+cd "C:\Users\Антон\OneDrive\Рабочий стол\MeetingsDashBoard\api"
+python deploy.py --install-autostart
