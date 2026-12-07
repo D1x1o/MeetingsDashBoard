@@ -697,7 +697,7 @@ namespace MeetingsDashBoard
         readonly UserInfo me;
         readonly DarkTip tip = new DarkTip();
 
-        Panel leftList;
+        CustomScrollPanel leftList;
         Label lblCount;
         Label lblEmpty;
         WeekStrip week;
@@ -708,6 +708,10 @@ namespace MeetingsDashBoard
 
         public PlannerForm(LoginResponse session)
         {
+            string startUpPath = Application.StartupPath;
+            string icoPath = GetIpAddress.GetIcoPath();
+            string fullPath = startUpPath + icoPath;
+            this.Icon = new Icon(fullPath);
             this.session = session;
             me = session.User;
             api.SetToken(session.Token);
@@ -840,11 +844,10 @@ namespace MeetingsDashBoard
             };
             Controls.Add(lblCount);
 
-            leftList = new Panel
+            leftList = new CustomScrollPanel
             {
                 Location = new Point(28, 126),
                 Size = new Size(376, ClientSize.Height - 126 - 28),
-                AutoScroll = true,
                 BackColor = Theme.Bg,
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left
             };

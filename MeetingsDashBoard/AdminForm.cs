@@ -105,6 +105,10 @@ namespace MeetingsDashBoard
         // session: результат входа (LoginResponse) из формы входа
         public AdminForm(LoginResponse session)
         {
+            string startUpPath = Application.StartupPath;
+            string icoPath = GetIpAddress.GetIcoPath();
+            string fullPath = startUpPath + icoPath;
+            this.Icon = new Icon(fullPath);
             me = session.User;
             api.SetToken(session.Token);   // дальше токен входа прикладывается ко всем запросам
 

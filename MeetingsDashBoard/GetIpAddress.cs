@@ -21,7 +21,26 @@ namespace MeetingsDashBoard
                 }
             }
             catch (FileNotFoundException) { ThemedMessageBox.Show("На найден файл подгрузки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
-            catch (DirectoryNotFoundException) { ThemedMessageBox.Show("На найден файл подгрузки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
+            catch (DirectoryNotFoundException) { ThemedMessageBox.Show("На найдена директория файла подгрузки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
+        }
+
+        static public string GetIcoPath()
+        {
+            try
+            {
+                string icoPath = "/planer_icon.ico";
+                if(File.Exists(Application.StartupPath + icoPath))
+                {
+                    return icoPath;
+                }
+                else
+                {
+                    throw new FileNotFoundException();
+                }
+
+            }
+            catch (FileNotFoundException) { ThemedMessageBox.Show("На найден файл иконки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
+            catch (DirectoryNotFoundException) { ThemedMessageBox.Show("На найдена директория файла иконки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
         }
     }
 }

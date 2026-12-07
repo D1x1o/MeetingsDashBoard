@@ -307,11 +307,11 @@ def create_token(user_id: str) -> str:
 def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)):
     """Любой вошедший активный пользователь. Кто это, определяем по токену входа."""
     if creds is None:
-        raise HTTPException(status_code=401, detail="Требуется повторный вход")
+        raise HTTPException(status_code=401, detail="Пользователь не авторизован")
     try:
         data = jwt.decode(creds.credentials, SECRET_KEY, algorithms=["HS256"])
     except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Требуется повторный вход")
+        raise HTTPException(status_code=401, detail="Пользователь не авторизован")
 
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)

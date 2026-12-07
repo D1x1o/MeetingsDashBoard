@@ -256,6 +256,11 @@ public class LoginForm : Form
         // Скруглённые углы окна (уберёшь строку — будут обычные)
         using (var p = Theme.RoundRect(new Rectangle(0, 0, Width, Height), 18))
             Region = new Region(p);
+
+        string startUpPath = Application.StartupPath;
+        string icoPath = GetIpAddress.GetIcoPath();
+        string fullPath = startUpPath + icoPath;
+        this.Icon = new Icon(fullPath);
     }
 
     void BuildBanner()

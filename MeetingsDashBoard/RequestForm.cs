@@ -431,6 +431,10 @@ namespace MeetingsDashBoard
         // session: результат входа (LoginResponse), нужен для токена. Автор заявки определяется на сервере по токену
         public RequestForm(LoginResponse session)
         {
+            string startUpPath = Application.StartupPath;
+            string icoPath = GetIpAddress.GetIcoPath();
+            string fullPath = startUpPath + icoPath;
+            this.Icon = new Icon(fullPath);
             api.SetToken(session.Token);
 
             Text = "Новая заявка";
