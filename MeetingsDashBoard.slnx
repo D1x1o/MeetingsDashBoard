@@ -1,4 +1,9 @@
 <Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
   <Project Path="consoleMDB/consoleMDB.csproj" />
   <Project Path="MeetingsDashBoard/MeetingsDashBoard.csproj" Id="2cdedc3d-9340-4fcf-bc2c-57961e5516bf" />
 </Solution>
