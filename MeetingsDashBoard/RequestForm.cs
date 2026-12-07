@@ -386,6 +386,24 @@ namespace MeetingsDashBoard
     }
 
     // ============================================================
+    //  Вариант продолжительности в выпадающем списке
+    // ============================================================
+    class DurationItem
+    {
+        public int Minutes { get; set; }
+        public string Name { get; set; }
+
+        // от 30 минут до 9 часов с шагом 30 минут
+        public static List<DurationItem> All()
+        {
+            var list = new List<DurationItem>();
+            for (int m = 30; m <= 540; m += 30)
+                list.Add(new DurationItem { Minutes = m, Name = Ui.DurationText(m) });
+            return list;
+        }
+    }
+
+    // ============================================================
     //  Форма создания заявки
     // ============================================================
     public class RequestForm : Form
@@ -400,6 +418,7 @@ namespace MeetingsDashBoard
         RoundedInput inName;        // название:  inName.Box.Text
         DateBox dateBox;            // дата:      dateBox.Value
         TimeBox timeBox;            // время:     timeBox.Value
+        RoundedCombo duration;      // продолжительность: duration.Combo
         RoundedInput inDesc;        // описание:  inDesc.Box.Text
         CheckBox chkSecret;         // секретная заявка
         RoundedButton btnCreate;
@@ -411,7 +430,7 @@ namespace MeetingsDashBoard
             api.SetToken(session.Token);
 
             Text = "Новая заявка";
-            ClientSize = new Size(480, 690);
+            ClientSize = new Size(480, 716);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -484,14 +503,23 @@ namespace MeetingsDashBoard
             Controls.Add(dateBox);
             Controls.Add(timeBox);
 
+            // Продолжительность (слева) и признак секретной заявки (справа)
+            Controls.Add(Caption("ПРОДОЛЖИТЕЛЬНОСТЬ", X, 368));
+            duration = new RoundedCombo { Location = new Point(X, 390), Size = new Size(250, 46) };
+            duration.Combo.DataSource = DurationItem.All();
+            duration.Combo.DisplayMember = "Name";
+            duration.Combo.ValueMember = "Minutes";
+            duration.Combo.SelectedIndex = 1;   // по умолчанию 1 час
+            Controls.Add(duration);
+
             // Описание (необязательно, несколько строк)
-            Controls.Add(Caption("ОПИСАНИЕ (НЕОБЯЗАТЕЛЬНО)", X, 368));
+            Controls.Add(Caption("ОПИСАНИЕ (НЕОБЯЗАТЕЛЬНО)", X, 454));
             inDesc = new RoundedInput(false);
             inDesc.Box.Multiline = true;
             inDesc.Box.AcceptsReturn = true;   // Enter в описании делает новую строку
             inDesc.Box.MaxLength = 255;
-            inDesc.Box.Height = 66;
-            inDesc.SetBounds(X, 390, W, 90);   // размер задаём после настройки поля, чтобы оно встало по центру
+            inDesc.Box.Height = 56;
+            inDesc.SetBounds(X, 476, W, 80);   // размер задаём после настройки поля, чтобы оно встало по центру
             Controls.Add(inDesc);
 
             // Секретная заявка
@@ -501,7 +529,7 @@ namespace MeetingsDashBoard
                 ForeColor = Theme.TextMuted,
                 AutoSize = true,
                 Cursor = Cursors.Hand,
-                Location = new Point(X, 500)
+                Location = new Point(X + 270, 402)
             };
             Controls.Add(chkSecret);
 
@@ -511,7 +539,7 @@ namespace MeetingsDashBoard
                 Text = "Создать заявку",
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI Semibold", 11.5f),
-                Location = new Point(X, 540),
+                Location = new Point(X, 576),
                 Size = new Size(W, 50)
             };
             btnCreate.Click += BtnCreate_Click;
@@ -524,11 +552,10 @@ namespace MeetingsDashBoard
                 ForeColor = Theme.Error,
                 AutoSize = false,
                 Size = new Size(W, 40),
-                Location = new Point(X, 598),
+                Location = new Point(X, 634),
                 TextAlign = ContentAlignment.MiddleCenter
             };
             Controls.Add(lblError);
-
 
             // Отмена
             var cancel = new LinkLabel
@@ -536,7 +563,7 @@ namespace MeetingsDashBoard
                 Text = "Отмена",
                 AutoSize = false,
                 Size = new Size(W, 24),
-                Location = new Point(X, 650),
+                Location = new Point(X, 680),
                 TextAlign = ContentAlignment.MiddleCenter,
                 LinkColor = Theme.TextMuted,
                 ActiveLinkColor = Color.White,
@@ -545,7 +572,6 @@ namespace MeetingsDashBoard
             };
             cancel.LinkClicked += (s, e) => DialogResult = DialogResult.Cancel;
             Controls.Add(cancel);
-            
         }
 
         // Ближайшее рабочее время для значения по умолчанию: будний день, с 08:00 до 17:00
@@ -606,15 +632,24 @@ namespace MeetingsDashBoard
                 return;
             }
 
+            var dur = duration.Combo.SelectedItem as DurationItem;
+            if (dur == null) { ShowError("Выберите продолжительность"); return; }
+            if (when.AddMinutes(dur.Minutes) > when.Date.AddHours(17))
+            {
+                ShowError("Мероприятие должно закончиться не позже 17:00. Начните раньше или сократите продолжительность");
+                return;
+            }
+
             // 3. Отправляем на сервер
             btnCreate.Enabled = false;
             btnCreate.Text = "Создаём...";
             try
             {
-                await api.CreateRequestAsync(cat.Id, name, when, description, chkSecret.Checked);
+                await api.CreateRequestAsync(cat.Id, name, when, dur.Minutes, description, chkSecret.Checked);
 
                 ThemedMessageBox.Show("Заявка создана.", "Планёр директора",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
+                DialogResult = DialogResult.OK;   // форма закроется
             }
             catch (Exception ex)
             {

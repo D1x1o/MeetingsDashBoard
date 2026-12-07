@@ -122,13 +122,14 @@ namespace MeetingsDashBoard
         }
 
         // Создать заявку. Автора сервер определяет сам по токену входа
-        public async Task CreateRequestAsync(int categoryId, string name, DateTime date, string description, bool isSecret)
+        public async Task CreateRequestAsync(int categoryId, string name, DateTime date, int durationMinutes, string description, bool isSecret)
         {
             string json = JsonConvert.SerializeObject(new
             {
                 categoryId = categoryId,
                 name = name,
                 date = date.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                duration = durationMinutes,
                 description = string.IsNullOrWhiteSpace(description) ? null : description,
                 isSecret = isSecret
             });
@@ -138,6 +139,18 @@ namespace MeetingsDashBoard
             {
                 if (!response.IsSuccessStatusCode)
                     throw new Exception(ExtractError(await response.Content.ReadAsStringAsync(), response.StatusCode));
+            }
+        }
+
+        // Заявки текущего пользователя (по токену входа)
+        public async Task<List<RequestItem>> GetMyRequestsAsync()
+        {
+            using (HttpResponseMessage response = await client.GetAsync(API_URL + "/requests/my"))
+            {
+                string result = await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(result, response.StatusCode));
+                return JsonConvert.DeserializeObject<List<RequestItem>>(result);
             }
         }
 
@@ -261,6 +274,23 @@ namespace MeetingsDashBoard
         [JsonProperty("detail")]
         public string Detail { get; set; }
     }
+    public class RequestItem
+    {
+        [JsonProperty("id")] public int Id { get; set; }
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("description")] public string Description { get; set; }
+        [JsonProperty("date")] public DateTime Date { get; set; }          // начало мероприятия
+        [JsonProperty("duration")] public int Duration { get; set; }           // продолжительность, минуты
+        [JsonProperty("categoryId")] public int CategoryId { get; set; }
+        [JsonProperty("categoryName")] public string CategoryName { get; set; }
+        [JsonProperty("isApproved")] public bool IsApproved { get; set; }
+        [JsonProperty("isSecret")] public bool IsSecret { get; set; }
+
+        // Окончание мероприятия
+        [JsonIgnore]
+        public DateTime End { get { return Date.AddMinutes(Duration); } }
+    }
+
     public class CategoryItem
     {
         [JsonProperty("id")]

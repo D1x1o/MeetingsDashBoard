@@ -458,9 +458,6 @@ public class LoginForm : Form
 
     void StartLockout(int seconds)
     {
-        inputEmail.Box.Text = string.Empty;
-        inputPass.Box.Text = string.Empty;
-
         lockLeft = seconds;
         btnLogin.Enabled = false;
         ShowLockout();
@@ -491,6 +488,17 @@ public class LoginForm : Form
     {
         btnLogin.Text = "Подождите " + lockLeft + " с";
         ShowError("Вход заблокирован. Повторите через " + lockLeft + " с");
+    }
+
+    // Открыть главную форму пользователя (планёр); после её закрытия возвращаемся к форме входа
+    void OpenPlanner(LoginResponse result)
+    {
+        PlannerForm pf = new PlannerForm(result);
+        Hide();
+        pf.ShowDialog();
+        Show();
+        inputPass.Box.Clear();
+        inputEmail.Box.Clear();
     }
 
     public LoginResponse Result { get; private set; }
@@ -552,24 +560,21 @@ public class LoginForm : Form
                 // Авторизация успешна
                 ThemedMessageBox.Show(
                     $"Добро пожаловать, {result.User.firstName}!",
-                    "Планер",
+                    "Meeting Board",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
                 );
                 if (role == 1) //зам директора
                 {
-                    Hide();
-                    RequestForm rf = new RequestForm(result);
-                    rf.ShowDialog();
-                    Show();
+                    OpenPlanner(result);
                 }
                 else if (role == 2) //секретарь
                 {
-                    ThemedMessageBox.Show($"секретарь: {role}");
+                    OpenPlanner(result);
                 }
                 else if (role == 3) //директор
                 {
-                    ThemedMessageBox.Show($"директор: {role}");
+                    OpenPlanner(result);
                 }
                 else if (role == 0)//админ
                 {
@@ -590,7 +595,7 @@ public class LoginForm : Form
         catch (Exception ex)
         {
             ThemedMessageBox.Show(
-                "Не удалось связаться с сервером.\n" + ex.Message,
+                ApiService.ErrorText(ex),
                 "Ошибка подключения",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error

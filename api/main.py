@@ -485,6 +485,10 @@ def reset_password(body: ResetPasswordRequest):
 # =====================================================================
 from datetime import time as dtime   # (модуль time выше занят под блокировку входа)
 
+REQUESTS_TABLE = "requests"          # имя таблицы заявок в БД (если у тебя другое, поменяй здесь)
+CATEGORIES_TABLE = "categories"      # имя таблицы категорий в БД (если другое, поменяй здесь)
+
+
 # Список категорий для выпадающего списка (нужен вход, права не важны)
 @app.get("/categories")
 def list_categories(user=Depends(get_current_user)):
@@ -506,12 +510,12 @@ def list_categories(user=Depends(get_current_user)):
 class RequestCreate(BaseModel):
     categoryId: int
     name: str
-    date: datetime                    # дата и время заявки, например 2026-12-15T14:30:00
+    date: datetime                    
+    duration: int = 60                
     description: Optional[str] = None
     isSecret: bool = False
 
 
-# Создать заявку. Автор (requestUser) берётся из токена входа, а не из запроса
 @app.post("/requests", status_code=201)
 def create_request(body: RequestCreate, user=Depends(get_current_user)):
     name = body.name.strip()
@@ -527,6 +531,10 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Заявки на выходные дни не принимаются")
     if not (dtime(8, 0) <= body.date.time() <= dtime(17, 0)):
         raise HTTPException(status_code=400, detail="Время заявки: с 08:00 до 17:00")
+    if not 15 <= body.duration <= 540:
+        raise HTTPException(status_code=400, detail="Продолжительность: от 15 минут до 9 часов")
+    if body.date + timedelta(minutes=body.duration) > body.date.replace(hour=17, minute=0, second=0, microsecond=0):
+        raise HTTPException(status_code=400, detail="Мероприятие должно закончиться не позже 17:00")
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -540,17 +548,55 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
         cursor.execute(
             f"""
             INSERT INTO requests
-                (requestUser, requestDate, requestsCategory, requestName,
+                (requestUser, requestDate, requestDuration, requestsCategory, requestName,
                  requestDescription, requestApprove, requestSecret)
-            VALUES (%s, %s, %s, %s, %s, 0, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, 0, %s)
             """,
-            (user["id"], body.date, body.categoryId, name, description, 1 if body.isSecret else 0),
+            (user["id"], body.date, body.duration, body.categoryId, name, description, 1 if body.isSecret else 0),
         )
         connection.commit()
         return {"success": True, "id": cursor.lastrowid}
     except mysql.connector.Error as e:
         connection.rollback()
         print(f"[requests] ошибка БД: {e}")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
+    finally:
+        cursor.close()
+        connection.close()
+
+
+@app.get("/requests/my")
+def list_my_requests(user=Depends(get_current_user)):
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            f"""
+            SELECT r.id_Rrequests      AS id,
+                   r.requestName       AS name,
+                   r.requestDescription AS description,
+                   r.requestDate       AS date,
+                   r.requestDuration   AS duration,
+                   r.requestsCategory  AS categoryId,
+                   c.categoryName      AS categoryName,
+                   r.requestApprove    AS isApproved,
+                   r.requestSecret     AS isSecret
+            FROM requests r
+            LEFT JOIN categories_of_requests c ON c.idcategories = r.requestsCategory
+            WHERE r.requestUser = %s
+            ORDER BY r.requestDate DESC
+            LIMIT 300
+            """,
+            (user["id"],),
+        )
+        rows = cursor.fetchall()
+        for r in rows:
+            r["isApproved"] = bool(r["isApproved"])
+            r["isSecret"] = bool(r["isSecret"])
+            r["categoryName"] = r["categoryName"] or "—"
+        return rows
+    except mysql.connector.Error as e:
+        print(f"[requests/my] ошибка БД: {e}")
         raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()

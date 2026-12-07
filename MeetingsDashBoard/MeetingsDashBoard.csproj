@@ -56,6 +56,7 @@
     <Compile Include="RequestForm.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="PlannerForm.cs" />
     <Compile Include="GetIpAddress.cs" />
     <Compile Include="ThemedMessageBox.cs" />
     <Compile Include="main.cs">
