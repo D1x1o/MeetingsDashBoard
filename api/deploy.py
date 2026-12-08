@@ -74,22 +74,6 @@ def start_mysql():
     print("MySQL не отвечает на порту {}".format(DB_PORT))
     return False
 
-
-def install_autostart():
-    if not is_admin():
-        print("Для настройки автозапуска запустите терминал от имени администратора")
-        return
-    cmd = '"{}" "{}"'.format(sys.executable, Path(__file__).resolve())
-    r = subprocess.run(
-        ["schtasks", "/Create", "/TN", TASK_NAME, "/TR", cmd,
-         "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"],
-        capture_output=True)
-    if r.returncode == 0:
-        print("Автозапуск настроен: скрипт будет стартовать при входе в Windows")
-    else:
-        print("Не удалось создать задачу автозапуска")
-
-
 def main():
     # Этап 1: пакеты (только если их нет)
     missing = [p for p in ("uvicorn", "fastapi") if importlib.util.find_spec(p) is None]
@@ -122,7 +106,5 @@ def main():
 
 
 if __name__ == "__main__":
-    if "--install-autostart" in sys.argv:
-        install_autostart()
-    else:
-        main()
+
+    main()

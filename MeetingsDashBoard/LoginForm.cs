@@ -224,6 +224,7 @@ class RoundedButton : Button
 // ============================================================
 public class LoginForm : Form
 {
+    logging log = new logging();
     // Перетаскивание окна без рамки
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern int SendMessage(IntPtr h, int msg, int w, int l);
@@ -562,10 +563,11 @@ public class LoginForm : Form
             catch (Exception) { ThemedMessageBox.Show("Ошибка получения роли пользователя!", "Ошибка входа!", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             if (role == 1 || role == 2 || role == 3 || role == 0) //роль существует
             {
+                log.makeLog("LoginForm", "Авторизация. Пользователь - " + result.User.id, false);
                 // Авторизация успешна
                 ThemedMessageBox.Show(
                     $"Добро пожаловать, {result.User.firstName}!",
-                    "Meeting Board",
+                    "Планер",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
                 );

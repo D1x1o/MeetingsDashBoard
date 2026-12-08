@@ -19,6 +19,7 @@ using System.Windows.Forms;
 public static class ThemedMessageBox
 {
     public static DialogResult Show(string text)
+    
     {
         return Show(null, text, "", MessageBoxButtons.OK, MessageBoxIcon.None);
     }

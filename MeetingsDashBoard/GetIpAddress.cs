@@ -42,5 +42,32 @@ namespace MeetingsDashBoard
             catch (FileNotFoundException) { ThemedMessageBox.Show("На найден файл иконки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
             catch (DirectoryNotFoundException) { ThemedMessageBox.Show("На найдена директория файла иконки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error); return "0.0.0.0"; }
         }
+
+        static public string GetLogPath()
+        {
+            try
+            {
+                string path = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                string pathFolder = path + "\\MeetingsDashBoard\\log";
+                if (Directory.Exists(pathFolder))
+                {
+                    return pathFolder;
+                }
+                else
+                {
+                    Directory.CreateDirectory(pathFolder);
+                    return pathFolder;
+                }
+            }
+            catch (DirectoryNotFoundException) { 
+                ThemedMessageBox.Show("На найдена директория файла иконки!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return "";
+            }
+            catch (Exception)
+            {
+                ThemedMessageBox.Show("Ошибка!", "Ошибка!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return "";
+            }
+        }
     }
 }

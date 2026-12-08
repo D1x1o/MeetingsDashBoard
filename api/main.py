@@ -581,11 +581,11 @@ def list_my_requests(user=Depends(get_current_user)):
                    c.categoryName      AS categoryName,
                    r.requestApprove    AS isApproved,
                    r.requestSecret     AS isSecret
-            FROM requests r
+            FROM requests r            
             LEFT JOIN categories_of_requests c ON c.idcategories = r.requestsCategory
             WHERE r.requestUser = %s
-            ORDER BY r.requestDate DESC
-            LIMIT 300
+            ORDER BY r.id_Rrequests asc
+            LIMIT 30
             """,
             (user["id"],),
         )
