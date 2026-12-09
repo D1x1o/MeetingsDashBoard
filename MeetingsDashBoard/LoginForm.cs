@@ -384,9 +384,16 @@ public class LoginForm : Form
             LinkColor = Theme.AccentHi,
             ActiveLinkColor = Color.White,
             VisitedLinkColor = Theme.AccentHi,
-            LinkBehavior = LinkBehavior.HoverUnderline
+            LinkBehavior = LinkBehavior.HoverUnderline           
         };
         Controls.Add(linkForgot);
+        linkForgot.LinkClicked += (s, e) =>
+        {
+            ResetPasswordForm rpf = new ResetPasswordForm(inputEmail.Box.Text.ToString());
+            Hide();
+            rpf.ShowDialog();
+            Show();
+        };
 
         // Кнопка входа
         btnLogin = new RoundedButton
@@ -427,6 +434,7 @@ public class LoginForm : Form
         Controls.Add(hint);
     }
 
+    
     Label MakeCaption(string text, int x, int y)
     {
         return new Label
@@ -523,6 +531,7 @@ public class LoginForm : Form
 
 
     }
+    
     private async Task AuthorizeUser()
     {
         // Создаём объект для работы с API

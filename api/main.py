@@ -307,11 +307,11 @@ def create_token(user_id: str) -> str:
 def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)):
     """Любой вошедший активный пользователь. Кто это, определяем по токену входа."""
     if creds is None:
-        raise HTTPException(status_code=401, detail="Пользователь не авторизован")
+        raise HTTPException(status_code=401, detail="Требуется повторный вход")
     try:
         data = jwt.decode(creds.credentials, SECRET_KEY, algorithms=["HS256"])
     except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Пользователь не авторизован")
+        raise HTTPException(status_code=401, detail="Требуется повторный вход")
 
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
@@ -441,39 +441,116 @@ def admin_save_token(body: TokenRequest, admin=Depends(require_admin)):
         cursor.close()
         connection.close()
 
-class ResetPasswordRequest(BaseModel):
-    email: str
-    code: str          
-    newPassword: str = Field(min_length=8, max_length=128)
+# ---------- восстановление пароля по токену ----------
+# Пароль приходит уже захешированным на стороне клиента (Argon2id): сервер видит только хеш.
+# Принимаем строку формата $argon2id$v=19$m=...,t=...,p=...$соль$хеш с разумными параметрами.
+HASH_RE = re.compile(
+    r"^\$argon2id\$v=19\$m=(\d{1,7}),t=(\d{1,3}),p=(\d{1,3})\$[A-Za-z0-9+/]{16,64}\$[A-Za-z0-9+/]{32,128}$"
+)
 
 
-@app.post("/reset_password")
-def reset_password(body: ResetPasswordRequest):
+def token_state(cursor, token: str) -> str:
+    """'ok' токен годится, 'missing' такого токена нет, 'used' уже использован."""
+    cursor.execute("SELECT activity FROM change_password_tokens WHERE token = %s", (token,))
+    row = cursor.fetchone()
+    if row is None:
+        return "missing"
+    return "ok" if row["activity"] == 1 else "used"
+
+
+def raise_if_bad_token(state: str):
+    if state == "missing":
+        raise HTTPException(status_code=404, detail="Токен не найден")
+    if state == "used":
+        raise HTTPException(status_code=409, detail="Этот токен уже использован")
+
+
+class TokenCheckRequest(BaseModel):
+    token: str
+
+
+# Проверка токена: существует ли он и не использован ли уже. Ничего не меняет в БД
+@app.post("/check_token")
+def check_token(body: TokenCheckRequest):
+    token = body.token.strip()
+    if not TOKEN_RE.fullmatch(token):
+        raise HTTPException(status_code=400, detail="Токен должен состоять из 15 латинских букв и цифр")
+
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
-        cursor.execute(
-            "SELECT id FROM users WHERE email = %s AND isActive = 1", (body.email.strip(),)
-        )
+        raise_if_bad_token(token_state(cursor, token))
+        return {"valid": True}
+    except mysql.connector.Error as e:
+        print(f"[check_token] ошибка БД: {e}")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
+    finally:
+        cursor.close()
+        connection.close()
+
+
+class ChangePwdRequest(BaseModel):
+    email: str
+    token: str
+    passwordHash: str      # хеш пароля, посчитанный приложением
+
+
+# Смена пароля по токену. После успеха токен гасится (activity = 0)
+@app.post("/change_pwd")
+def change_pwd(body: ChangePwdRequest):
+    email = body.email.strip()
+    token = body.token.strip()
+    new_hash = body.passwordHash.strip()
+
+    if len(email) > 255 or not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Некорректная почта")
+    if not TOKEN_RE.fullmatch(token):
+        raise HTTPException(status_code=400, detail="Токен должен состоять из 15 латинских букв и цифр")
+
+    m = HASH_RE.match(new_hash)
+    if (
+        len(new_hash) > 255
+        or m is None
+        or not 19456 <= int(m.group(1)) <= 262144      # память, КиБ
+        or not 2 <= int(m.group(2)) <= 10              # число проходов
+        or not 1 <= int(m.group(3)) <= 8               # потоки
+    ):
+        raise HTTPException(status_code=400, detail="Пароль передан в неверном формате")
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        # 1. Токен: проверяем первым, чтобы без действующего токена нельзя было узнавать, какие почты есть в системе
+        raise_if_bad_token(token_state(cursor, token))
+
+        # 2. Почта
+        cursor.execute("SELECT id, isActive FROM users WHERE email = %s", (email,))
         user = cursor.fetchone()
         if user is None:
-            raise HTTPException(status_code=400, detail="Неверный email или токен")
+            raise HTTPException(status_code=404, detail="Пользователь с такой почтой не найден")
+        if not user["isActive"]:
+            raise HTTPException(status_code=403, detail="Учётная запись отключена. Обратитесь к администратору")
+
+        # 3. Гасим токен одним атомарным запросом: сработает, только если он всё ещё активен
         cursor.execute(
             "UPDATE change_password_tokens SET activity = 0 WHERE token = %s AND activity = 1",
-            (body.code.strip(),),
+            (token,),
         )
         if cursor.rowcount == 0:
             connection.rollback()
-            raise HTTPException(status_code=400, detail="Неверный email или токен")
+            raise HTTPException(status_code=409, detail="Этот токен уже использован")
 
+        # 4. Сохраняем новый хеш пароля
         cursor.execute(
             "UPDATE users SET passwordHash = %s, updatedAt = NOW() WHERE id = %s",
-            (password_hasher.hash(body.newPassword), user["id"]),
+            (new_hash, user["id"]),
         )
         connection.commit()
+        login_register_success(email)    # снимаем блокировку входа, если она была
         return {"success": True}
-    except mysql.connector.Error:
+    except mysql.connector.Error as e:
         connection.rollback()
+        print(f"[change_pwd] ошибка БД: {e}")
         raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
@@ -496,7 +573,7 @@ def list_categories(user=Depends(get_current_user)):
     cursor = connection.cursor(dictionary=True)
     try:
         cursor.execute(
-            f"SELECT idcategories AS id, categoryName AS name FROM categories_of_requests ORDER BY idcategories"
+            f"SELECT idcategories AS id, categoryName AS name FROM `{CATEGORIES_TABLE}` ORDER BY idcategories"
         )
         return cursor.fetchall()
     except mysql.connector.Error as e:
@@ -510,12 +587,13 @@ def list_categories(user=Depends(get_current_user)):
 class RequestCreate(BaseModel):
     categoryId: int
     name: str
-    date: datetime                    
-    duration: int = 60                
+    date: datetime                    # дата и время заявки, например 2026-12-15T14:30:00
+    duration: int = 60                # продолжительность в минутах
     description: Optional[str] = None
     isSecret: bool = False
 
 
+# Создать заявку. Автор (requestUser) берётся из токена входа, а не из запроса
 @app.post("/requests", status_code=201)
 def create_request(body: RequestCreate, user=Depends(get_current_user)):
     name = body.name.strip()
@@ -540,14 +618,14 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
     cursor = connection.cursor()
     try:
         cursor.execute(
-            f"SELECT 1 FROM categories_of_requests WHERE idcategories = %s", (body.categoryId,)
+            f"SELECT 1 FROM `{CATEGORIES_TABLE}` WHERE idcategories = %s", (body.categoryId,)
         )
         if cursor.fetchone() is None:
             raise HTTPException(status_code=400, detail="Неизвестная категория")
 
         cursor.execute(
             f"""
-            INSERT INTO requests
+            INSERT INTO `{REQUESTS_TABLE}`
                 (requestUser, requestDate, requestDuration, requestsCategory, requestName,
                  requestDescription, requestApprove, requestSecret)
             VALUES (%s, %s, %s, %s, %s, %s, 0, %s)
@@ -565,6 +643,7 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
         connection.close()
 
 
+# Заявки текущего пользователя (для левого столбца и развёртки дня в главной форме)
 @app.get("/requests/my")
 def list_my_requests(user=Depends(get_current_user)):
     connection = get_connection()
@@ -581,11 +660,11 @@ def list_my_requests(user=Depends(get_current_user)):
                    c.categoryName      AS categoryName,
                    r.requestApprove    AS isApproved,
                    r.requestSecret     AS isSecret
-            FROM requests r            
-            LEFT JOIN categories_of_requests c ON c.idcategories = r.requestsCategory
+            FROM `{REQUESTS_TABLE}` r
+            LEFT JOIN `{CATEGORIES_TABLE}` c ON c.idcategories = r.requestsCategory
             WHERE r.requestUser = %s
-            ORDER BY r.id_Rrequests asc
-            LIMIT 30
+            ORDER BY r.requestDate DESC
+            LIMIT 300
             """,
             (user["id"],),
         )

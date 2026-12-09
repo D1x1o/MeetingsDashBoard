@@ -154,6 +154,30 @@ namespace MeetingsDashBoard
             }
         }
 
+        // Проверка токена восстановления: есть ли он и не использован ли
+        public async Task CheckTokenAsync(string token)
+        {
+            string json = JsonConvert.SerializeObject(new { token = token });
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await client.PostAsync(API_URL + "/check_token", content))
+            {
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync(), response.StatusCode));
+            }
+        }
+
+        // Смена пароля по токену. На сервер уходит готовый хеш пароля, а не сам пароль
+        public async Task ChangePasswordAsync(string email, string token, string passwordHash)
+        {
+            string json = JsonConvert.SerializeObject(new { email = email, token = token, passwordHash = passwordHash });
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (HttpResponseMessage response = await client.PostAsync(API_URL + "/change_pwd", content))
+            {
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(await response.Content.ReadAsStringAsync(), response.StatusCode));
+            }
+        }
+
         public async Task UpdateUserAsync(AdminUser u)
         {
             string json = JsonConvert.SerializeObject(new
