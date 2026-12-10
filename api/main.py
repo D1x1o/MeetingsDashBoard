@@ -562,10 +562,6 @@ def change_pwd(body: ChangePwdRequest):
 # =====================================================================
 from datetime import time as dtime   # (модуль time выше занят под блокировку входа)
 
-REQUESTS_TABLE = "requests"          # имя таблицы заявок в БД (если у тебя другое, поменяй здесь)
-CATEGORIES_TABLE = "categories"      # имя таблицы категорий в БД (если другое, поменяй здесь)
-
-
 # Список категорий для выпадающего списка (нужен вход, права не важны)
 @app.get("/categories")
 def list_categories(user=Depends(get_current_user)):
@@ -573,7 +569,7 @@ def list_categories(user=Depends(get_current_user)):
     cursor = connection.cursor(dictionary=True)
     try:
         cursor.execute(
-            f"SELECT idcategories AS id, categoryName AS name FROM `{CATEGORIES_TABLE}` ORDER BY idcategories"
+            f"SELECT idcategories AS id, categoryName AS name FROM categories_of_requests ORDER BY idcategories"
         )
         return cursor.fetchall()
     except mysql.connector.Error as e:
@@ -618,14 +614,14 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
     cursor = connection.cursor()
     try:
         cursor.execute(
-            f"SELECT 1 FROM `{CATEGORIES_TABLE}` WHERE idcategories = %s", (body.categoryId,)
+            f"SELECT 1 FROM categories_of_requests WHERE idcategoriess = %s", (body.categoryId,)
         )
         if cursor.fetchone() is None:
             raise HTTPException(status_code=400, detail="Неизвестная категория")
 
         cursor.execute(
             f"""
-            INSERT INTO `{REQUESTS_TABLE}`
+            INSERT INTO requests
                 (requestUser, requestDate, requestDuration, requestsCategory, requestName,
                  requestDescription, requestApprove, requestSecret)
             VALUES (%s, %s, %s, %s, %s, %s, 0, %s)
@@ -660,8 +656,8 @@ def list_my_requests(user=Depends(get_current_user)):
                    c.categoryName      AS categoryName,
                    r.requestApprove    AS isApproved,
                    r.requestSecret     AS isSecret
-            FROM `{REQUESTS_TABLE}` r
-            LEFT JOIN `{CATEGORIES_TABLE}` c ON c.idcategories = r.requestsCategory
+            FROM requests r
+            LEFT JOIN categories_of_requests c ON c.idcategories = r.requestsCategory
             WHERE r.requestUser = %s
             ORDER BY r.requestDate DESC
             LIMIT 300
