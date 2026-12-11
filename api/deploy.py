@@ -5,13 +5,35 @@ import sys
 import time
 import importlib.util
 from pathlib import Path
+import os
+import socket
 
+PORT = 8000
+
+def get_local_ipv4():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))  # реального соединения не будет
+        return s.getsockname()[0]
+    finally:
+        s.close()
+
+def write_server_url():
+    folder = os.path.join(os.environ["APPDATA"], "MeetingsDashBoard")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "server.txt")
+    url = f"http://{get_local_ipv4()}:{PORT}"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(url)
+    return url
+
+print(write_server_url())  # http://192.168.0.115:8000
 BASE_DIR = Path(__file__).resolve().parent
 PORT = 8000
 RULE_NAME = "MeetingsDashboard 8000"
 TASK_NAME = "MeetingsDashboard"
 
-DB_HOST = "127.0.0.1"
+DB_HOST = get_local_ipv4()
 DB_PORT = 3306
 # возможные имена службы MySQL, проверяются по очереди
 MYSQL_SERVICES = ["MySQL80", "MySQL", "MySQL57", "MariaDB", "mysql"]
