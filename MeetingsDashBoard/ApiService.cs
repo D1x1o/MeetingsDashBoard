@@ -154,6 +154,18 @@ namespace MeetingsDashBoard
             }
         }
 
+        // Заявки для календаря: свои + согласованные чужие. Чужие секретные приходят уже без названия и описания
+        public async Task<List<RequestItem>> GetVisibleRequestsAsync()
+        {
+            using (HttpResponseMessage response = await client.GetAsync(API_URL + "/requests/visible"))
+            {
+                string result = await response.Content.ReadAsStringAsync();
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception(ExtractError(result, response.StatusCode));
+                return JsonConvert.DeserializeObject<List<RequestItem>>(result);
+            }
+        }
+
         // Проверка токена восстановления: есть ли он и не использован ли
         public async Task CheckTokenAsync(string token)
         {
@@ -309,6 +321,11 @@ namespace MeetingsDashBoard
         [JsonProperty("categoryName")] public string CategoryName { get; set; }
         [JsonProperty("isApproved")] public bool IsApproved { get; set; }
         [JsonProperty("isSecret")] public bool IsSecret { get; set; }
+        [JsonProperty("isMine")] public bool IsMine { get; set; }              // заявка текущего пользователя
+
+        // Чужая секретная заявка: видно только, что время занято
+        [JsonIgnore]
+        public bool IsBusy { get { return !IsMine && IsSecret; } }
 
         // Окончание мероприятия
         [JsonIgnore]

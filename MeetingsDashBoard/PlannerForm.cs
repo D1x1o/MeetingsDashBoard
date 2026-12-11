@@ -68,10 +68,15 @@ namespace MeetingsDashBoard
         {
             return string.IsNullOrEmpty(s) ? s : char.ToUpper(s[0]) + s.Substring(1);
         }
-
-        // Полный текст заявки для всплывающей подсказки: строки «Название: значение»
         public static string FullText(RequestItem r)
         {
+            if (r.IsBusy)
+            {
+                return "Занято\n" +
+                       "Дата: " + r.Date.ToString("dd.MM.yyyy, dddd", Ru) + "\n" +
+                       "Время: " + Time(r.Date) + " – " + Time(r.End) + " (" + DurationText(r.Duration) + ")";
+            }
+
             string description = string.IsNullOrWhiteSpace(r.Description)
                 ? "—"
                 : Regex.Replace(r.Description.Trim(), @"\s*[\r\n]+\s*", " ");
@@ -632,7 +637,23 @@ namespace MeetingsDashBoard
 
             using (var path = Theme.RoundRect(r, radius))
             {
-                if (it.IsApproved)
+                if (it.IsBusy)
+                {
+                    // чужая секретная: серая плитка «Занято»
+                    using (var br = new LinearGradientBrush(r, ColorTranslator.FromHtml("#4A4566"), ColorTranslator.FromHtml("#332F4D"), LinearGradientMode.Vertical))
+                        g.FillPath(br, path);
+                    using (var pen = new Pen(isHot ? Color.White : ColorTranslator.FromHtml("#5E5880"), 1.4f))
+                        g.DrawPath(pen, path);
+                }
+                else if (!it.IsMine)
+                {
+                    // чужая согласованная: синеватая плитка, чтобы отличать от своих
+                    using (var br = new LinearGradientBrush(r, ColorTranslator.FromHtml("#3B5BA9"), ColorTranslator.FromHtml("#2A3F78"), LinearGradientMode.Vertical))
+                        g.FillPath(br, path);
+                    if (isHot)
+                        using (var pen = new Pen(Color.White, 1.6f)) g.DrawPath(pen, path);
+                }
+                else if (it.IsApproved)
                 {
                     using (var br = new LinearGradientBrush(r, Theme.Accent, ColorTranslator.FromHtml("#5B21B6"), LinearGradientMode.Vertical))
                         g.FillPath(br, path);
@@ -668,10 +689,11 @@ namespace MeetingsDashBoard
                 {
                     TextRenderer.DrawText(g, it.Name, EventTitleFont,
                         new Rectangle(x, r.Y + 8, w, 20), Color.White, LineFlags);
-                    TextRenderer.DrawText(g, time + "  ·  " + it.CategoryName, EventTextFont,
+                    string second = it.IsBusy ? time : time + "  ·  " + it.CategoryName;
+                    TextRenderer.DrawText(g, second, EventTextFont,
                         new Rectangle(x, r.Y + 28, w, 18), ColorTranslator.FromHtml("#E4D9FF"), LineFlags);
 
-                    if (!string.IsNullOrWhiteSpace(it.Description) && r.Height >= 78)
+                    if (!it.IsBusy && !string.IsNullOrWhiteSpace(it.Description) && r.Height >= 78)
                     {
                         TextRenderer.DrawText(g, it.Description.Trim(), EventTextFont,
                             new Rectangle(x, r.Y + 52, w, r.Height - 58), ColorTranslator.FromHtml("#E4D9FF"),
@@ -960,7 +982,7 @@ namespace MeetingsDashBoard
             List<RequestItem> loaded;
             try
             {
-                loaded = await api.GetMyRequestsAsync();
+                loaded = await api.GetVisibleRequestsAsync();
             }
             catch (Exception ex)
             {
@@ -989,8 +1011,9 @@ namespace MeetingsDashBoard
             }
 
             DateTime today = DateTime.Today;
-            List<RequestItem> ordered = all.Where(r => r.Date.Date >= today).OrderBy(r => r.Date)
-                .Concat(all.Where(r => r.Date.Date < today).OrderByDescending(r => r.Date))
+            List<RequestItem> mine = all.Where(r => r.IsMine).ToList();   // слева только свои заявки
+            List<RequestItem> ordered = mine.Where(r => r.Date.Date >= today).OrderBy(r => r.Date)
+                .Concat(mine.Where(r => r.Date.Date < today).OrderByDescending(r => r.Date))
                 .ToList();
 
             int y = 0;
@@ -1013,7 +1036,6 @@ namespace MeetingsDashBoard
             leftList.ResumeLayout();
         }
 
-        // ---------- Мелкие помощники ----------
         static Label Caption(string text, int x, int y)
         {
             return new Label

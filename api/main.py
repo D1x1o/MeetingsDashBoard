@@ -583,13 +583,12 @@ def list_categories(user=Depends(get_current_user)):
 class RequestCreate(BaseModel):
     categoryId: int
     name: str
-    date: datetime                    # дата и время заявки, например 2026-12-15T14:30:00
-    duration: int = 60                # продолжительность в минутах
+    date: datetime                    
+    duration: int = 60                
     description: Optional[str] = None
     isSecret: bool = False
 
-
-# Создать заявку. Автор (requestUser) берётся из токена входа, а не из запроса
+    
 @app.post("/requests", status_code=201)
 def create_request(body: RequestCreate, user=Depends(get_current_user)):
     name = body.name.strip()
@@ -614,7 +613,7 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
     cursor = connection.cursor()
     try:
         cursor.execute(
-            f"SELECT 1 FROM categories_of_requests WHERE idcategoriess = %s", (body.categoryId,)
+            f"SELECT 1 FROM categories_of_requests WHERE idcategories = %s", (body.categoryId,)
         )
         if cursor.fetchone() is None:
             raise HTTPException(status_code=400, detail="Неизвестная категория")
@@ -639,7 +638,6 @@ def create_request(body: RequestCreate, user=Depends(get_current_user)):
         connection.close()
 
 
-# Заявки текущего пользователя (для левого столбца и развёртки дня в главной форме)
 @app.get("/requests/my")
 def list_my_requests(user=Depends(get_current_user)):
     connection = get_connection()
@@ -672,6 +670,54 @@ def list_my_requests(user=Depends(get_current_user)):
         return rows
     except mysql.connector.Error as e:
         print(f"[requests/my] ошибка БД: {e}")
+        raise HTTPException(status_code=500, detail="Ошибка базы данных")
+    finally:
+        cursor.close()
+        connection.close()
+
+@app.get("/requests/visible")
+def list_visible_requests(user=Depends(get_current_user)):
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT r.id_Rrequests      AS id,
+                   r.requestUser       AS ownerId,
+                   r.requestName       AS name,
+                   r.requestDescription AS description,
+                   r.requestDate       AS date,
+                   r.requestDuration   AS duration,
+                   r.requestsCategory  AS categoryId,
+                   c.categoryName      AS categoryName,
+                   r.requestApprove    AS isApproved,
+                   r.requestSecret     AS isSecret
+            FROM requests r
+            LEFT JOIN categories_of_requests c ON c.idcategories = r.requestsCategory
+            WHERE r.requestUser = %s OR r.requestApprove = 1
+            ORDER BY r.requestDate DESC
+            LIMIT 1000
+            """,
+            (user["id"],),
+        )
+        rows = cursor.fetchall()
+        result = []
+        for r in rows:
+            mine = str(r.pop("ownerId")) == str(user["id"])
+            r["isMine"] = mine
+            r["isApproved"] = bool(r["isApproved"])
+            r["isSecret"] = bool(r["isSecret"])
+            r["categoryName"] = r["categoryName"] or "\u2014"
+
+            if not mine and r["isSecret"]:
+                r["name"] = "Занято"
+                r["description"] = None
+                r["categoryId"] = 0
+                r["categoryName"] = "\u2014"
+            result.append(r)
+        return result
+    except mysql.connector.Error as e:
+        print(f"[requests/visible] ошибка БД: {e}")
         raise HTTPException(status_code=500, detail="Ошибка базы данных")
     finally:
         cursor.close()
